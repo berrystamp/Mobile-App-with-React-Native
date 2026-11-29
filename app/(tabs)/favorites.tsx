@@ -163,7 +163,7 @@ export default function FavoritesScreen() {
             onRefresh={() => fetchData(true)}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{
-              paddingBottom: insets.bottom + 80, // Extra space so navbar doesn't cover last items
+              paddingBottom: 60 + Math.max(insets.bottom, 8) + 48,
               flexGrow: designs.length ? 0 : 1,
             }}
             renderItem={({ item }) => {

@@ -300,3 +300,26 @@ export const normalizeInfluencerMerchOrderDetails = (
     },
   };
 };
+
+const toAmount = (value: unknown) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+export const resolveOrderAmounts = (order: any, isPrint: boolean) => {
+  const design = toAmount(order?.designAmount);
+  const delivery = toAmount(order?.deliveryAmount ?? order?.deliveryFee);
+  const pickup = toAmount(order?.pickupAmount ?? order?.itemPickupAmount);
+  const total = toAmount(order?.totalAmount);
+  let printing = toAmount(
+    order?.printingAmount ??
+      order?.printingFee ??
+      order?.printAmount ??
+      order?.orderRequest?.printRequest?.printingAmount,
+  );
+  if (isPrint && printing <= 0 && total > 0) {
+    const remainder = total - design - delivery - pickup;
+    if (remainder > 0) printing = remainder;
+  }
+  return { design, printing, delivery, pickup, total: total || design + printing + delivery + pickup };
+};

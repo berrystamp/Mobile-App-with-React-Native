@@ -1152,7 +1152,6 @@ class ApiService {
   async payForOrder(orderId: string | number, payload: {
     callback: string;
     orderId: number;
-    channels?: string[];
   }) {
     const profileType = getProfileType();
     const response = await api.post(`/orders/${orderId}`, payload, {

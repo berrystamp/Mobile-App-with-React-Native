@@ -1365,7 +1365,7 @@ export default function MyShopScreen() {
       if (id == null || String(id).trim() === '') {
         throw new Error('This item is unavailable. Please refresh and try again.');
       }
-      resourceUrl = resourceShareUrl(type, id, shop?.profile?.profileId ?? profileId);
+      resourceUrl = resourceShareUrl(type, id, shop?.profile?.profileId ?? profileId, shop?.profile?.profileType);
     } catch (error: any) {
       if (error?.message) {
         Alert.alert('Share failed', error.message);

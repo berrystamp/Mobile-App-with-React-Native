@@ -68,6 +68,7 @@ export interface Mock {
   category?: string;
   imagePath: string;
   price: number;
+  fixedPrice?: number;
   available: boolean;
   availableQty?: number;
   limitedStatus?: boolean;

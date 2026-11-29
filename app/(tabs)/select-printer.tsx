@@ -108,7 +108,7 @@ function PrinterCardItem({
 
   return (
     <View
-      style={{ width: CARD_WIDTH }}
+      style={{ width: CARD_WIDTH, minHeight: 268 }}
       className="mb-4 overflow-hidden rounded-2xl border border-[#E5E5EA] bg-white dark:border-[#2C2C2E] dark:bg-[#1C1C1E]"
     >
       {/* Cover */}
@@ -169,12 +169,11 @@ function PrinterCardItem({
         <Text className="mb-1 text-[10px] text-[#AEAEB2] dark:text-[#636366]">
           {printer.totalCompletedOrders} orders
           {printer.rating > 0 ? ` · ★ ${printer.rating.toFixed(1)}` : ""}
+          {printer.jobSuccessPercentage > 0 ? ` · ${printer.jobSuccessPercentage}% success` : ""}
         </Text>
-        {printer.distanceInKm > 0 && (
-          <Text className="mb-3 text-[10px] text-[#AEAEB2] dark:text-[#636366]">
-            {printer.distanceInKm.toFixed(1)} km away
-          </Text>
-        )}
+        <Text className="mb-3 text-[10px] text-[#AEAEB2] dark:text-[#636366]">
+          {printer.distanceInKm > 0 ? `${printer.distanceInKm.toFixed(1)} km away` : "Distance unavailable"}
+        </Text>
 
         {/* View Profile */}
         <TouchableOpacity
@@ -474,7 +473,7 @@ export default function SelectPrinterScreen() {
           data={printers}
           keyExtractor={(item) => String(item.id)}
           numColumns={2}
-          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 96 }}
           columnWrapperStyle={{ gap: 16 }}
           showsVerticalScrollIndicator={false}
           renderItem={({ item }) => (

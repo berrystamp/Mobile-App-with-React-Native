@@ -1,9 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,14 +16,16 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppAlert } from '@/components/common/AppAlert';
+import BottomSheetModal from '@/components/common/BottomSheetModal';
 import { formatNaira } from '@/lib/currency';
+import { getMemoryMyProfileId, normalizeMessagesResponse } from '@/lib/messages';
+import { buildAutographHtml, buildDeliveryNoteHtml, shareHtmlAsPdf } from '@/lib/orderDocuments';
+import { resolveOrderAmounts } from '@/lib/orders';
 import ApiService from '@/services/apiClient';
 import { toProfileType, useAuthStore } from '@/store/authStore';
-
-const countdownLabels = ['Days', 'Hours', 'Mins', 'Secs'];
 
 const DISPUTE_TYPES = [
   { value: 'PAYMENT_ISSUES', label: 'Payment issues' },
@@ -28,340 +34,450 @@ const DISPUTE_TYPES = [
   { value: 'VIOLATION_OF_TERMS', label: 'Violation of terms' },
 ] as const;
 
-function getCountdownParts(dueDate?: string): string[] {
-  if (!dueDate) return ['00', '00', '00', '00'];
-  let target: Date;
-  const parts = dueDate.split(/[-/]/);
-  if (parts.length === 3) {
-    if (parts[0].length === 4) {
-      target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    } else {
-      target = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
-    }
-  } else {
-    target = new Date(dueDate);
+const MAX_REVIEWS = 5;
+const countdownLabels = ['Days', 'Hours', 'Mins', 'Secs'];
+
+const toList = (response: any): any[] => {
+  const body = response?.responseBody ?? response?.data ?? response;
+  if (Array.isArray(body)) return body;
+  if (Array.isArray(body?.content)) return body.content;
+  return [];
+};
+
+const getDeadline = (order: any): Date | null => {
+  const day = String(order?.deliveryDate || order?.dateOfDelivery || '').slice(0, 10);
+  if (!day) return null;
+  const created = new Date(order?.createdDate || order?.createdAt || '');
+  if (Number.isNaN(created.getTime())) {
+    const fallback = new Date(`${day}T23:59:59`);
+    return Number.isNaN(fallback.getTime()) ? null : fallback;
   }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const deadline = new Date(
+    `${day}T${pad(created.getUTCHours())}:${pad(created.getUTCMinutes())}:${pad(created.getUTCSeconds())}Z`,
+  );
+  return Number.isNaN(deadline.getTime()) ? null : deadline;
+};
 
-  if (isNaN(target.getTime())) return ['00', '00', '00', '00'];
-
-  const now = new Date();
-  const diff = target.getTime() - now.getTime();
+const getCountdownParts = (deadline: Date | null): string[] => {
+  if (!deadline) return ['00', '00', '00', '00'];
+  const diff = deadline.getTime() - Date.now();
   if (diff <= 0) return ['00', '00', '00', '00'];
-
-  const days = Math.floor(diff / 86400000);
-  const hours = Math.floor((diff % 86400000) / 3600000);
-  const minutes = Math.floor((diff % 3600000) / 60000);
-  const seconds = Math.floor((diff % 60000) / 1000);
-
+  const pad = (n: number) => String(n).padStart(2, '0');
   return [
-    String(days).padStart(2, '0'),
-    String(hours).padStart(2, '0'),
-    String(minutes).padStart(2, '0'),
-    String(seconds).padStart(2, '0'),
+    pad(Math.floor(diff / 86400000)),
+    pad(Math.floor((diff % 86400000) / 3600000)),
+    pad(Math.floor((diff % 3600000) / 60000)),
+    pad(Math.floor((diff % 60000) / 1000)),
   ];
-}
+};
 
-function DashedDivider({ color }: { color: string }) {
-  return (
-    <View
-      style={{
-        borderBottomWidth: 1,
-        borderStyle: 'dashed',
-        borderColor: color,
-        marginVertical: 12,
-      }}
-    />
-  );
-}
+const formatDate = (value?: string) => {
+  if (!value) return 'N/A';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value).slice(0, 10);
+  return date.toLocaleDateString();
+};
 
-function TicketNotch({ color, side }: { color: string; side: 'left' | 'right' }) {
-  return (
-    <View
-      style={{
-        position: 'absolute',
-        [side]: -12,
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        backgroundColor: color,
-        top: 0,
-      }}
-    />
-  );
-}
+const formatBytes = (size?: number) => {
+  const n = Number(size || 0);
+  if (!n) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+};
 
-function getStatusMeta(status: string, theme: any) {
+const statusMeta = (status: string) => {
   switch (status) {
     case 'COMPLETED':
-      return { label: 'DELIVERED', color: '#2E7D32', bg: '#E8F5E9' };
+      return { label: 'COMPLETED', color: '#2E7D32', bg: '#E8F5E9' };
+    case 'CANCELLED':
     case 'CANCELED':
     case 'TERMINATED':
-    case 'CANCELLED':
+    case 'REJECTED':
     case 'DECLINED':
-      return { label: status === 'DECLINED' ? 'DECLINED' : 'CANCELLED', color: theme.danger, bg: '#FDECEA' };
+      return { label: status === 'REJECTED' ? 'REJECTED' : 'CANCELLED', color: '#D32F2F', bg: '#FDECEA' };
+    case 'ACTIVE':
     case 'IN_PROGRESS':
-      return { label: 'IN PROGRESS', color: '#F57C00', bg: '#FFF3E0' };
-    case 'PENDING':
-      return { label: 'PENDING', color: theme.accent, bg: '#EDEAFB' };
+      return { label: 'ACTIVE', color: '#F57C00', bg: '#FFF3E0' };
+    case 'AWAITING_CONFIRMATION':
+      return { label: 'AWAITING CONFIRMATION', color: '#1565C0', bg: '#E3F2FD' };
+    case 'DELIVER_REQUESTED':
+      return { label: 'DELIVERY REQUESTED', color: '#1565C0', bg: '#E3F2FD' };
+    case 'PICKUP_REQUESTED':
+      return { label: 'PICKUP REQUESTED', color: '#1565C0', bg: '#E3F2FD' };
     default:
-      return { label: status || 'ACTIVE', color: theme.subtext, bg: theme.border };
+      return { label: status || 'REVIEW', color: '#4D44B5', bg: '#EDEAFB' };
   }
+};
+
+type Theme = {
+  bg: string; card: string; text: string; sub: string; border: string; accent: string; danger: string; input: string;
+};
+const ThemeCtx = React.createContext<Theme>({
+  bg: '#fff', card: '#fff', text: '#000', sub: '#666', border: '#eee', accent: '#4D44B5', danger: '#E5484D', input: '#f4f4f4',
+});
+
+function Card({ children, style }: { children: React.ReactNode; style?: any }) {
+  const theme = useContext(ThemeCtx);
+  return <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }, style]}>{children}</View>;
+}
+
+function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+  const theme = useContext(ThemeCtx);
+  return (
+    <View style={styles.row}>
+      <Text style={[styles.rowLabel, { color: theme.sub }]}>{label}</Text>
+      <Text style={[styles.rowValue, { color: theme.text, fontWeight: bold ? '800' : '600' }]}>{value}</Text>
+    </View>
+  );
+}
+
+function Info({ text }: { text: string }) {
+  const theme = useContext(ThemeCtx);
+  return <Text style={{ color: theme.sub, fontSize: 13, textAlign: 'center', fontWeight: '600' }}>{text}</Text>;
+}
+
+function Btn({
+  label,
+  onPress,
+  kind = 'primary',
+  loading: isBusy,
+  disabled,
+  icon,
+}: {
+  label: string;
+  onPress: () => void;
+  kind?: 'primary' | 'secondary' | 'danger';
+  loading?: boolean;
+  disabled?: boolean;
+  icon?: keyof typeof Ionicons.glyphMap;
+}) {
+  const theme = useContext(ThemeCtx);
+  const color = kind === 'primary' ? '#FFFFFF' : kind === 'danger' ? theme.danger : theme.accent;
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      disabled={disabled || isBusy}
+      onPress={onPress}
+      style={[
+        styles.btn,
+        kind === 'primary'
+          ? { backgroundColor: theme.accent }
+          : { borderWidth: 1, borderColor: kind === 'danger' ? theme.danger : theme.accent },
+        (disabled || isBusy) && { opacity: 0.5 },
+      ]}
+    >
+      {isBusy ? (
+        <ActivityIndicator size="small" color={color} />
+      ) : (
+        <>
+          {icon ? <Ionicons name={icon} size={16} color={color} style={{ marginRight: 6 }} /> : null}
+          <Text style={[styles.btnText, { color }]}>{label}</Text>
+        </>
+      )}
+    </TouchableOpacity>
+  );
 }
 
 export default function OrderDetailScreen() {
   const isDark = useColorScheme() === 'dark';
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const role = toProfileType(useAuthStore((state) => state.role));
-  const [order, setOrder] = useState<any | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [timeLeft, setTimeLeft] = useState<string[]>(['00', '00', '00', '00']);
   const { show: showAlert, element: alertElement } = useAppAlert();
 
-  // Dispute modal state (cross-platform cancellation for CUSTOMER)
-  const [dispute, setDispute] = useState<{ disputeType: string } | null>(null);
-  const [disputeComment, setDisputeComment] = useState('');
-  const [submittingDispute, setSubmittingDispute] = useState(false);
-
-  // ---------- Role flags ----------
   const isCustomer = role === 'CUSTOMER';
-  const isProvider = role === 'DESIGNER' || role === 'PRINTER';
+  const isPrinterRole = role === 'PRINTER';
+  const isDesignerRole = role === 'DESIGNER';
 
-  // ---------- Derived state ----------
-  const isCountdownExpired =
-    timeLeft[0] === '00' && timeLeft[1] === '00' && timeLeft[2] === '00' && timeLeft[3] === '00';
+  const [order, setOrder] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [designs, setDesigns] = useState<any[]>([]);
+  const [designsLoading, setDesignsLoading] = useState(false);
+  const [uploads, setUploads] = useState<any[]>([]);
+  const [messages, setMessages] = useState<any[]>([]);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [showMockup, setShowMockup] = useState(false);
+  const [expandedReview, setExpandedReview] = useState<number | null>(0);
+  const [viewImage, setViewImage] = useState<string | null>(null);
+  const [timeLeft, setTimeLeft] = useState<string[]>(['00', '00', '00', '00']);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const orderStatus: string = order?.orderStatus || '';
-  const isDelivered = orderStatus === 'COMPLETED';
-  const isTerminated =
-    orderStatus === 'CANCELED' ||
-    orderStatus === 'CANCELLED' ||
-    orderStatus === 'TERMINATED' ||
-    orderStatus === 'DECLINED' ||
-    order?.canceledByCustomer === true;
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewComment, setReviewComment] = useState('');
+  const [approvedOpen, setApprovedOpen] = useState(false);
+  const [logisticsOpen, setLogisticsOpen] = useState(false);
+  const [logisticsAck, setLogisticsAck] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [disputeType, setDisputeType] = useState<string>(DISPUTE_TYPES[0].value);
+  const [disputeComment, setDisputeComment] = useState('');
+  const scrollRef = useRef<ScrollView>(null);
 
-  const canDeliver = !!order && !isDelivered && !isTerminated && !isCountdownExpired;
-  const canCancel = !!order && !isDelivered && !isTerminated && !isCountdownExpired;
-  const showFooterActions = canDeliver || canCancel;
+  const theme = useMemo(
+    () => ({
+      bg: isDark ? '#0B0B0F' : '#F6F5F9',
+      card: isDark ? '#17171D' : '#FFFFFF',
+      text: isDark ? '#F3F3F3' : '#1A1A1A',
+      sub: isDark ? '#A6A1B1' : '#6B6775',
+      border: isDark ? '#2A2A33' : '#ECE9F3',
+      accent: '#4D44B5',
+      danger: '#E5484D',
+      input: isDark ? '#1F1F27' : '#F4F3F8',
+    }),
+    [isDark],
+  );
 
-  // ---------- Handlers ----------
-  const handleDeliverOrder = () => {
-    if (!order || !canDeliver) return;
-    console.log('🟣 Deliver pressed — order id:', order.id, 'role:', role);
+  const orderType = String(
+    order?.orderRequest?.orderType ||
+      (order?.orderRequest?.printRequest?.id || order?.orderRequest?.printRequest?.mockName ? 'PRINT' : 'DESIGN'),
+  ).toUpperCase();
+  const isPrint = orderType === 'PRINT';
+  const status: string = order?.orderStatus || '';
+  const request = order?.orderRequest || {};
+  const printRequest = request?.printRequest || {};
+  const customerProfile = request?.customerProfile || {};
+  const providerProfile = request?.providerProfile || {};
+  const myProfileId = isCustomer ? customerProfile?.id : providerProfile?.id;
+  const recipientId = isCustomer ? providerProfile?.id : customerProfile?.id;
 
-    Alert.alert(
-      'Deliver Order',
-      isCustomer
-        ? 'Confirm this order has been delivered to you?'
-        : 'Mark this order as delivered to the customer?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: isCustomer ? 'Confirm' : 'Deliver',
-          onPress: async () => {
-            try {
-              if (isCustomer) {
-                await ApiService.confirmOrder(order.id);
-              } else {
-                await ApiService.deliverOrder(order.id);
-              }
-              showAlert({
-                type: 'success',
-                title: 'Success',
-                message: isCustomer
-                  ? 'Order confirmed successfully.'
-                  : 'Order marked as delivered.',
-              });
-              router.back();
-            } catch (e: any) {
-              console.log('🔴 Deliver failed:', e);
-              showAlert({
-                type: 'error',
-                title: 'Failed',
-                message:
-                  e?.response?.data?.responseMessage ||
-                  e?.message ||
-                  'Could not deliver order.',
-              });
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  // CUSTOMER cancel — opens dispute type picker
-  const handleCustomerCancel = () => {
-    if (!order || !canCancel) return;
-    console.log('🔴 Customer cancel pressed — order id:', order.id);
-
-    Alert.alert(
-      'Cancel Order',
-      'Why are you cancelling this order?',
-      [
-        ...DISPUTE_TYPES.map((d) => ({
-          text: d.label,
-          onPress: () => setDispute({ disputeType: d.value }),
-        })),
-        { text: 'Never mind', style: 'cancel' as const },
-      ]
-    );
-  };
-
-  const submitCustomerCancel = async () => {
-    if (!order || !dispute) return;
-    try {
-      setSubmittingDispute(true);
-      await ApiService.cancelOrderByCustomer(order.id, {
-        comment: disputeComment.trim() || 'No comment provided',
-        disputeType: dispute.disputeType,
-      });
-      setDispute(null);
-      setDisputeComment('');
-      showAlert({
-        type: 'success',
-        title: 'Order cancelled',
-        message: 'Your cancellation was submitted.',
-      });
-      router.back();
-    } catch (e: any) {
-      console.log('🔴 Customer cancel failed:', e);
-      showAlert({
-        type: 'error',
-        title: 'Failed',
-        message:
-          e?.response?.data?.responseMessage ||
-          e?.message ||
-          'Could not cancel order.',
-      });
-    } finally {
-      setSubmittingDispute(false);
-    }
-  };
-
-  // PROVIDER cancel
-  const handleProviderCancel = () => {
-    if (!order || !canCancel) return;
-    console.log('🔴 Provider cancel pressed — order id:', order.id, 'role:', role);
-
-    Alert.alert('Cancel Order', 'Are you sure you want to cancel this order?', [
-      { text: 'No', style: 'cancel' },
-      {
-        text: 'Yes, Cancel',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await ApiService.cancelOrderByProvider(order.id);
-            showAlert({
-              type: 'success',
-              title: 'Cancelled',
-              message: 'Order cancelled.',
-            });
-            router.back();
-          } catch (e: any) {
-            console.log('🔴 Provider cancel failed:', e);
-            showAlert({
-              type: 'error',
-              title: 'Failed',
-              message:
-                e?.response?.data?.responseMessage ||
-                e?.message ||
-                'Could not cancel order.',
-            });
-          }
-        },
-      },
-    ]);
-  };
-
-  // PROVIDER decline
-  const handleDeclineOrder = () => {
-    if (!order || !canCancel) return;
-    console.log('🟠 Decline pressed — order id:', order.id, 'role:', role);
-
-    Alert.alert('Decline Order', 'Decline this order request?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Decline',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await ApiService.declineOrder(order.id);
-            showAlert({
-              type: 'success',
-              title: 'Declined',
-              message: 'Order declined.',
-            });
-            router.back();
-          } catch (e: any) {
-            console.log('🔴 Decline failed:', e);
-            showAlert({
-              type: 'error',
-              title: 'Failed',
-              message:
-                e?.response?.data?.responseMessage ||
-                e?.message ||
-                'Could not decline order.',
-            });
-          }
-        },
-      },
-    ]);
-  };
-
-  // ---------- Effects ----------
-  useEffect(() => {
-    const loadOrder = async () => {
+  const loadOrder = useCallback(
+    async (silent = false) => {
       if (!id) return;
       try {
-        setLoading(true);
+        if (!silent) setLoading(true);
         const response = await ApiService.getManageOrderById(id, toProfileType(role));
-        const body = response?.responseBody || response?.data || response;
-        setOrder(body || null);
+        setOrder(response?.responseBody || response?.data || response || null);
       } catch (error: any) {
         showAlert({
           type: 'error',
           title: 'Unable to load order',
-          message:
-            error?.response?.data?.responseMessage || error?.message || 'Please try again.',
+          message: error?.response?.data?.responseMessage || error?.message || 'Please try again.',
         });
       } finally {
         setLoading(false);
       }
-    };
-
-    loadOrder();
-  }, [id, role]);
-
-  useEffect(() => {
-    const targetDate = order?.deliveryDate || order?.dateOfDelivery || order?.dueOn;
-    if (!targetDate) return;
-
-    const updateTimer = () => setTimeLeft(getCountdownParts(targetDate));
-    updateTimer();
-    const timer = setInterval(updateTimer, 1000);
-    return () => clearInterval(timer);
-  }, [order]);
-
-  const theme = useMemo(
-    () => ({
-      background: isDark ? '#121212' : '#F4F2EE',
-      ticketBg: isDark ? '#1E1E1E' : '#FFFFFF',
-      text: isDark ? '#F3F3F3' : '#1A1A1A',
-      subtext: isDark ? '#A6A1B1' : '#8A8790',
-      accent: '#4D44B5',
-      danger: '#FF4B55',
-      warning: '#F59E0B',
-      border: isDark ? '#2E2E2E' : '#E8E4DC',
-      ticketShadow: isDark ? '#000' : '#00000022',
-      perforation: isDark ? '#3A3A3A' : '#D9D4CA',
-    }),
-    [isDark]
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id, role],
   );
 
-  if (loading) {
+  useEffect(() => {
+    loadOrder();
+  }, [loadOrder]);
+
+  const loadDesigns = useCallback(async () => {
+    if (!order?.id || isPrint) return;
+    try {
+      setDesignsLoading(true);
+      setDesigns(toList(await ApiService.getOrderCustomDesigns(order.id)));
+    } catch {
+      setDesigns([]);
+    } finally {
+      setDesignsLoading(false);
+    }
+  }, [order?.id, isPrint]);
+
+  useEffect(() => {
+    loadDesigns();
+  }, [loadDesigns]);
+
+  useEffect(() => {
+    if (!order?.id || !isPrint || !isPrinterRole) return;
+    ApiService.getOrderDesignUploads(order.id)
+      .then((res) => setUploads(toList(res)))
+      .catch(() => setUploads([]));
+  }, [order?.id, isPrint, isPrinterRole]);
+
+  const loadMessages = useCallback(async () => {
+    if (!order?.id) return;
+    try {
+      const response = await ApiService.getOrderConversationMessages(order.id);
+      const mine = Number(myProfileId || getMemoryMyProfileId(role) || 0);
+      setMessages(normalizeMessagesResponse(response, mine));
+    } catch {
+      /* keep previous messages */
+    }
+  }, [order?.id, myProfileId, role]);
+
+  useEffect(() => {
+    loadMessages();
+    const timer = setInterval(loadMessages, 10000);
+    return () => clearInterval(timer);
+  }, [loadMessages]);
+
+  const deadline = useMemo(() => getDeadline(order), [order]);
+  const hideCountdown = ['COMPLETED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(status);
+  useEffect(() => {
+    if (!deadline || hideCountdown) return;
+    const tick = () => setTimeLeft(getCountdownParts(deadline));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [deadline, hideCountdown]);
+
+  const run = async (key: string, task: () => Promise<any>, successTitle: string, successMessage: string) => {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await task();
+      showAlert({ type: 'success', title: successTitle, message: successMessage });
+      await loadOrder(true);
+      await loadDesigns();
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Action failed',
+        message: e?.response?.data?.responseMessage || e?.message || 'Please try again.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleProviderDeliver = () =>
+    run(
+      'deliver',
+      () => ApiService.deliverOrder(order.id),
+      'Order delivered',
+      isPrint
+        ? 'Order has been delivered. You will be notified when the customer accepts delivery.'
+        : 'Order marked as complete.',
+    );
+
+  const handleCustomerConfirm = () =>
+    run('confirm', () => ApiService.confirmOrder(order.id), 'Order confirmed', 'Order confirmed.');
+
+  const handleContactLogistics = () => setLogisticsOpen(true);
+
+  const handleSubmitReview = async () => {
+    const latest = designs[0];
+    if (!latest?.id || !reviewComment.trim()) {
+      showAlert({ type: 'warning', title: 'Feedback required', message: 'Please write your feedback for the designer.' });
+      return;
+    }
+    setBusy('review');
+    try {
+      await ApiService.reviewOrderCustomDesign(order.id, latest.id, reviewComment.trim());
+      setReviewOpen(false);
+      setReviewComment('');
+      showAlert({ type: 'success', title: 'Review sent', message: 'Your feedback was sent to the designer.' });
+      await loadDesigns();
+      await loadOrder(true);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Review not sent',
+        message: e?.response?.data?.responseMessage || e?.message || 'Please try again.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleTerminate = async () => {
+    setBusy('cancel');
+    try {
+      await ApiService.cancelOrderByCustomer(order.id, {
+        comment: disputeComment.trim() || 'No comment provided',
+        disputeType,
+      });
+      setCancelOpen(false);
+      setDisputeComment('');
+      showAlert({ type: 'success', title: 'Order cancelled', message: 'Your cancellation was submitted.' });
+      await loadOrder(true);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Failed',
+        message: e?.response?.data?.responseMessage || e?.message || 'Could not cancel order.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDownloadAutograph = async () => {
+    if (busy) return;
+    setBusy('autograph');
+    try {
+      let message: string | undefined;
+      const designId = printRequest?.designId;
+      if (designId) {
+        try {
+          const res = await ApiService.fetchDesignById(Number(designId));
+          const body = res?.responseBody ?? res?.data ?? res;
+          message = body?.autographMessage || undefined;
+        } catch {
+          message = undefined;
+        }
+      }
+      await shareHtmlAsPdf(
+        buildAutographHtml(order, message),
+        `Digital-Autograph-${String(order.id).padStart(6, '0')}`,
+        592,
+        1000,
+      );
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Download failed',
+        message: e?.message || 'Could not generate the digital autograph.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDeliveryNote = async () => {
+    if (busy) return;
+    setBusy('note');
+    try {
+      await shareHtmlAsPdf(buildDeliveryNoteHtml(order), `delivery-note-${order.id}`);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Delivery note failed',
+        message: e?.message || 'Failed to generate delivery note, please try again.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSend = async () => {
+    const content = draft.trim();
+    if (!content || sending || !order?.id) return;
+    if (!recipientId) {
+      showAlert({ type: 'error', title: 'Message not sent', message: 'No recipient found for this order.' });
+      return;
+    }
+    setSending(true);
+    try {
+      await ApiService.sendOrderMessage(order.id, {
+        toProfileId: Number(recipientId),
+        content,
+        chatType: 'DIRECT',
+      });
+      setDraft('');
+      await loadMessages();
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 150);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Message not sent',
+        message: e?.response?.data?.responseMessage || e?.message || 'Please try again.',
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (loading && !order) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-        <View style={styles.centeredWrap}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+        <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.accent} />
         </View>
       </SafeAreaView>
@@ -370,760 +486,557 @@ export default function OrderDetailScreen() {
 
   if (!order) {
     return (
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }}>
-            <Ionicons name="arrow-back" size={24} color={theme.text} />
-          </TouchableOpacity>
-        </View>
-        <View style={styles.centeredWrap}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+        <TouchableOpacity onPress={() => router.back()} style={{ padding: 16 }}>
+          <Ionicons name="arrow-back" size={24} color={theme.text} />
+        </TouchableOpacity>
+        <View style={styles.center}>
           <Text style={{ color: theme.text, fontSize: 16 }}>Order not found.</Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  const orderCode = order.ref || order.code || `WQ${order.id}`;
-  const orderTitle =
-    order.title || order.customDesignRequest?.theme || order.description || 'Order Customization';
-  const statusMeta = getStatusMeta(orderStatus, theme);
+  const meta = statusMeta(status);
+  const amounts = resolveOrderAmounts(order, isPrint);
+  const deliveryAddress =
+    typeof printRequest?.deliveryAddress === 'string'
+      ? printRequest.deliveryAddress
+      : printRequest?.deliveryAddress?.address || printRequest?.deliveryAddress?.name || 'N/A';
+  const mockupUrl = printRequest?.mockItemUrl || '';
+  const designImage =
+    printRequest?.designCoverImage?.url ||
+    printRequest?.designFrontImageUrl ||
+    printRequest?.designCoverImage?.previewUrl ||
+    '';
+  const counterpartName = isCustomer ? providerProfile?.name : customerProfile?.name;
+  const counterpartLabel = isCustomer ? (isPrint ? 'Printer' : 'Designer') : 'Customer';
+  const latestDesign = designs[0];
 
-  const detailRowStyle = {
-    flexDirection: 'row' as const,
-    justifyContent: 'space-between' as const,
-    alignItems: 'flex-start' as const,
-    marginBottom: 10,
+  const renderActions = () => {
+    if (isCustomer) {
+      if (status === 'REVIEW') return <Info text={isPrint ? 'Printer order review' : 'Design order in review'} />;
+      if (status === 'REJECTED') return <Info text={isPrint ? 'Printer order rejected' : 'Design order rejected'} />;
+      if (status === 'CANCELLED' || status === 'CANCELED') return <Info text={isPrint ? 'Print order cancelled' : 'Design order cancelled'} />;
+      if (status === 'COMPLETED') return <Btn label="Review Order" kind="secondary" onPress={() => setApprovedOpen(true)} />;
+      if (isPrint) {
+        if (status === 'ACTIVE') return <Info text="Waiting for printer to deliver order" />;
+        return <Btn label="Confirm Delivery" loading={busy === 'confirm'} onPress={handleCustomerConfirm} />;
+      }
+      if (designsLoading) return <ActivityIndicator color={theme.accent} />;
+      return (
+        <View style={{ gap: 10 }}>
+          <Btn
+            label="Review Design"
+            kind="secondary"
+            disabled={
+              (status !== 'ACTIVE' && status !== 'AWAITING_CONFIRMATION') ||
+              designs.length === 0 ||
+              !!latestDesign?.review ||
+              designs.length > MAX_REVIEWS
+            }
+            onPress={() => setReviewOpen(true)}
+          />
+          <Btn
+            label="Approve Order"
+            loading={busy === 'confirm'}
+            disabled={status !== 'AWAITING_CONFIRMATION' || designs.length < 1}
+            onPress={handleCustomerConfirm}
+          />
+          {order.orderRequest?.customDesignRequest?.isReferenceDesign ? (
+            <Text style={{ color: theme.accent, fontSize: 12, textAlign: 'center' }}>
+              You have only a maximum of {MAX_REVIEWS} times to review this order.
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (isPrinterRole) {
+      if (status === 'REVIEW') return <Info text="Printer: Order review" />;
+      if (status === 'REJECTED') return <Info text="Printer: Order rejected" />;
+      if (status === 'CANCELLED' || status === 'CANCELED') return <Info text="Printer: Order cancelled" />;
+      const note = <Btn label="Delivery Note" kind="secondary" icon="download-outline" loading={busy === 'note'} onPress={handleDeliveryNote} />;
+      if (status === 'COMPLETED') return <View style={{ gap: 10 }}>{note}<Info text="Printer: Order completed" /></View>;
+      if (status === 'AWAITING_CONFIRMATION') return <View style={{ gap: 10 }}>{note}<Info text="Printer: Awaiting confirmation" /></View>;
+      if (status === 'DELIVER_REQUESTED') {
+        return (
+          <View style={{ gap: 10 }}>
+            {note}
+            <Btn label="Deliver Order" loading={busy === 'deliver'} onPress={handleProviderDeliver} />
+          </View>
+        );
+      }
+      return (
+        <View style={{ gap: 10 }}>
+          {note}
+          {logisticsAck ? (
+            <Btn label="Deliver Order" loading={busy === 'deliver'} onPress={handleProviderDeliver} />
+          ) : (
+            <Btn label="Contact Logistics" onPress={handleContactLogistics} />
+          )}
+        </View>
+      );
+    }
+
+    if (status === 'CANCELLED' || status === 'CANCELED') return <Info text="Designer: Order cancelled" />;
+    if (status === 'REVIEW') return <Info text="Designer: Order review" />;
+    if (status === 'REJECTED') return <Info text="Designer: Order rejected" />;
+    if (status === 'COMPLETED') return <Info text="Designer: Order completed" />;
+    if (status === 'AWAITING_CONFIRMATION') return <Info text="Waiting for customer to accept order" />;
+    if (designsLoading) return <ActivityIndicator color={theme.accent} />;
+    if (designs.length > 0) {
+      return <Btn label="Mark as Complete" kind="secondary" loading={busy === 'deliver'} onPress={handleProviderDeliver} />;
+    }
+    return <Info text="No design delivered yet. Upload your design from the web app to deliver this order." />;
   };
 
+  const renderDesignSection = () => {
+    if (isPrint) {
+      return (
+        <Card>
+          <View style={styles.sectionHead}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Design</Text>
+            <TouchableOpacity onPress={() => setShowMockup((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>
+                {showMockup ? 'Hide' : 'Show'} Mockup & preference
+              </Text>
+              <Ionicons name={showMockup ? 'chevron-up' : 'chevron-down'} size={16} color={theme.accent} style={{ marginLeft: 4 }} />
+            </TouchableOpacity>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            <TouchableOpacity disabled={!designImage} onPress={() => setViewImage(designImage)}>
+              {designImage ? (
+                <Image source={{ uri: designImage }} style={[styles.designImg, { backgroundColor: theme.input }]} contentFit="contain" />
+              ) : (
+                <View style={[styles.designImg, styles.center, { backgroundColor: theme.input }]}>
+                  <Ionicons name="image-outline" size={28} color={theme.sub} />
+                </View>
+              )}
+            </TouchableOpacity>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700' }}>{printRequest?.mockName || order.title}</Text>
+            </View>
+          </View>
+          {showMockup ? (
+            <View style={{ marginTop: 16, gap: 8 }}>
+              {mockupUrl ? (
+                <TouchableOpacity onPress={() => setViewImage(mockupUrl)}>
+                  <Image source={{ uri: mockupUrl }} style={[styles.mockImg, { backgroundColor: theme.input }]} contentFit="contain" />
+                </TouchableOpacity>
+              ) : null}
+              <Row label="Mockup item" value={printRequest?.mockName || 'N/A'} />
+              <Row label="Item source" value={printRequest?.sourceOfItem || 'N/A'} />
+              <Row label="Printing type" value="Recommended" />
+              <Row label="Colour" value={printRequest?.colour || 'N/A'} />
+              <Row label="Size" value={printRequest?.size || 'N/A'} />
+              <Row label="Quantity" value={String(printRequest?.quantity ?? 'N/A')} />
+            </View>
+          ) : null}
+          {isPrinterRole ? (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ color: theme.text, fontWeight: '700', marginBottom: 8 }}>Design files</Text>
+              {uploads.length === 0 ? (
+                <Text style={{ color: theme.sub, fontSize: 13 }}>No design files available.</Text>
+              ) : (
+                uploads.map((u: any, i: number) => {
+                  const file = u?.fileUpload || {};
+                  const isImage = String(file?.contentType || '').startsWith('image/');
+                  return (
+                    <TouchableOpacity
+                      key={String(u?.id ?? i)}
+                      disabled={!isImage}
+                      onPress={() => setViewImage(file?.url)}
+                      style={[styles.fileRow, { borderColor: theme.border }]}
+                    >
+                      {isImage && file?.url ? (
+                        <Image source={{ uri: file.url }} style={{ width: 44, height: 44, borderRadius: 8 }} contentFit="cover" />
+                      ) : (
+                        <Ionicons name="document-outline" size={28} color={theme.sub} />
+                      )}
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text numberOfLines={1} style={{ color: theme.text, fontWeight: '600' }}>{file?.name || 'Design file'}</Text>
+                        <Text style={{ color: theme.sub, fontSize: 12 }}>{formatBytes(file?.size)}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+            </View>
+          ) : null}
+        </Card>
+      );
+    }
+
+    return (
+      <>
+        {isCustomer && latestDesign ? (
+          <Card>
+            <View style={styles.sectionHead}>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>Design</Text>
+              <TouchableOpacity onPress={() => setShowMockup((v) => !v)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '600' }}>{showMockup ? 'Collapse' : 'Show Mockup'}</Text>
+                <Ionicons name={showMockup ? 'chevron-up' : 'chevron-down'} size={16} color={theme.accent} style={{ marginLeft: 4 }} />
+              </TouchableOpacity>
+            </View>
+            <Text style={{ color: theme.sub, marginBottom: 10 }}>{latestDesign?.name}</Text>
+            {latestDesign?.coverImage?.url ? (
+              <TouchableOpacity onPress={() => setViewImage(latestDesign.coverImage.url)}>
+                <Image source={{ uri: latestDesign.coverImage.url }} style={[styles.designImg, { backgroundColor: theme.input }]} contentFit="contain" />
+              </TouchableOpacity>
+            ) : null}
+            {showMockup ? (
+              <View style={{ marginTop: 14 }}>
+                <Text style={{ color: theme.text, fontWeight: '700', marginBottom: 8 }}>Mockups</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  {(latestDesign?.mocks || []).map((m: any, i: number) => (
+                    <TouchableOpacity key={String(m?.id ?? i)} onPress={() => setViewImage(m?.image?.url)}>
+                      <Image source={{ uri: m?.image?.url }} style={[styles.thumb, { backgroundColor: theme.input }]} contentFit="cover" />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+          </Card>
+        ) : null}
+
+        <Card>
+          <View style={styles.sectionHead}>
+            <View>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>
+                {isCustomer ? 'Reviews' : 'Received reviews'}
+              </Text>
+              <Text style={{ color: theme.sub, fontSize: 12, marginTop: 2 }}>
+                {isCustomer ? 'You can only review this order 5 times' : 'Your client can only review this order 5 times'}
+              </Text>
+            </View>
+            <Text style={{ color: theme.accent, fontWeight: '700' }}>{designs.length}/{MAX_REVIEWS} used</Text>
+          </View>
+          {designsLoading ? (
+            <ActivityIndicator color={theme.accent} />
+          ) : designs.length === 0 ? (
+            <View style={{ alignItems: 'center', paddingVertical: 14 }}>
+              <Ionicons name="chatbox-ellipses-outline" size={34} color={theme.sub} />
+              <Text style={{ color: theme.text, fontWeight: '700', marginTop: 6 }}>No review yet</Text>
+              <Text style={{ color: theme.sub, fontSize: 12, marginTop: 2 }}>
+                {isCustomer ? 'You have not made any review on the design' : 'No design has been reviewed yet'}
+              </Text>
+            </View>
+          ) : (
+            designs.map((design: any, index: number) => {
+              const open = expandedReview === index;
+              return (
+                <View key={String(design?.id ?? index)} style={[styles.reviewItem, { borderColor: theme.border }]}>
+                  <TouchableOpacity activeOpacity={0.8} onPress={() => setExpandedReview(open ? null : index)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    {design?.coverImage?.url ? (
+                      <Image source={{ uri: design.coverImage.url }} style={{ width: 56, height: 56, borderRadius: 10 }} contentFit="cover" />
+                    ) : null}
+                    <View style={{ flex: 1, marginLeft: 12 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700' }}>Review {index + 1}</Text>
+                      <Text numberOfLines={open ? undefined : 2} style={{ color: theme.sub, fontSize: 13, marginTop: 2 }}>
+                        {design?.review?.comment || 'No comment yet'}
+                      </Text>
+                    </View>
+                    <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={theme.accent} />
+                  </TouchableOpacity>
+                  {open ? (
+                    <View style={{ marginTop: 12 }}>
+                      <Text style={{ color: theme.text, fontWeight: '700', marginBottom: 8 }}>Mockups</Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                        {(design?.mocks || []).map((m: any, i: number) => (
+                          <TouchableOpacity key={String(m?.id ?? i)} onPress={() => setViewImage(m?.image?.url)}>
+                            <Image source={{ uri: m?.image?.url }} style={[styles.thumb, { backgroundColor: theme.input }]} contentFit="cover" />
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })
+          )}
+        </Card>
+      </>
+    );
+  };
+
+  const renderChat = () => (
+    <Card>
+      <View style={styles.sectionHead}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>Chat Room</Text>
+        <Text style={{ color: theme.sub, fontSize: 12 }}>{counterpartName || ''}</Text>
+      </View>
+      <View style={{ maxHeight: 320, minHeight: 80 }}>
+        <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false}>
+          {messages.length === 0 ? (
+            <Text style={{ color: theme.sub, textAlign: 'center', paddingVertical: 18 }}>No messages yet.</Text>
+          ) : (
+            messages.map((m: any) => {
+              const mine = m.author === 'me';
+              const imageUri: string | undefined =
+                m.imageUrl ||
+                (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(m.text || '')) && String(m.text).startsWith('http') ? m.text : undefined);
+              return (
+                <View key={String(m.id)} style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 8 }}>
+                  <View
+                    style={{
+                      maxWidth: '82%',
+                      borderRadius: 14,
+                      padding: 10,
+                      backgroundColor: mine ? theme.accent : theme.input,
+                    }}
+                  >
+                    {imageUri ? (
+                      <TouchableOpacity onPress={() => setViewImage(imageUri)}>
+                        <Image source={{ uri: imageUri }} style={{ width: 160, height: 160, borderRadius: 8 }} contentFit="cover" />
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={{ color: mine ? '#fff' : theme.text, fontSize: 14 }}>{m.text}</Text>
+                    )}
+                    <Text style={{ color: mine ? '#ffffffaa' : theme.sub, fontSize: 10, marginTop: 4, textAlign: 'right' }}>
+                      {m.createdAtLabel}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })
+          )}
+        </ScrollView>
+      </View>
+      <View style={[styles.chatInputRow, { backgroundColor: theme.input }]}>
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          placeholder="Type a message..."
+          placeholderTextColor={theme.sub}
+          style={{ flex: 1, color: theme.text, paddingVertical: 8, maxHeight: 90 }}
+          multiline
+          onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
+        />
+        <TouchableOpacity onPress={handleSend} disabled={sending || !draft.trim()} style={{ padding: 6, opacity: sending || !draft.trim() ? 0.4 : 1 }}>
+          {sending ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="send" size={20} color={theme.accent} />}
+        </TouchableOpacity>
+      </View>
+    </Card>
+  );
+
+  const canTerminate = isCustomer && (status === 'REVIEW' || status === 'ACTIVE');
+  const showAutograph = isCustomer && status === 'COMPLETED' && order?.paid;
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.background }]}>
-      {/* Header */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          paddingHorizontal: 20,
-          paddingVertical: 12,
-        }}
-      >
+    <ThemeCtx.Provider value={theme}>
+    <SafeAreaView edges={['top']} style={[styles.safe, { backgroundColor: theme.bg }]}>
+      <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
-        <Text
-          style={{
-            flex: 1,
-            textAlign: 'center',
-            fontSize: 16,
-            fontWeight: '600',
-            color: theme.text,
-            marginRight: 28,
-            letterSpacing: 1,
-          }}
-        >
-          RECEIPT
-        </Text>
+        <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.text }]}>{order.title || 'Order'}</Text>
+        <View style={[styles.chip, { backgroundColor: meta.bg }]}>
+          <Text style={{ color: meta.color, fontSize: 10, fontWeight: '800' }}>{meta.label}</Text>
+        </View>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}
-      >
-        {/* ===== TICKET ===== */}
-        <View
-          style={{
-            marginTop: 8,
-            borderRadius: 16,
-            backgroundColor: theme.ticketBg,
-            shadowColor: theme.ticketShadow,
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.15,
-            shadowRadius: 12,
-            elevation: 6,
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <ScrollView
+          ref={scrollRef}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 20) + 32,
+            gap: 14,
           }}
         >
-          {/* --- TOP STUB --- */}
-          <View
-            style={{
-              backgroundColor: theme.accent,
-              borderTopLeftRadius: 16,
-              borderTopRightRadius: 16,
-              paddingVertical: 20,
-              paddingHorizontal: 20,
-              alignItems: 'center',
-            }}
-          >
-            <Text
-              style={{
-                color: '#FFFFFFCC',
-                fontSize: 11,
-                letterSpacing: 3,
-                fontWeight: '600',
-                marginBottom: 4,
-              }}
-            >
-              ORDER TICKET
-            </Text>
-            <Text
-              style={{
-                color: '#FFFFFF',
-                fontSize: 22,
-                fontWeight: '800',
-                letterSpacing: 2,
-              }}
-            >
-              {orderCode}
-            </Text>
+          <Card>
+            <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 10 }]}>Order details</Text>
+            <Row label="Description" value={order.description || 'N/A'} />
+            <Row label={`${counterpartLabel}:`} value={counterpartName || 'N/A'} />
+            <Row label="Order date" value={formatDate(order.createdDate || order.createdAt)} />
+            <Row label="Expected delivery date" value={String(order.deliveryDate || '').slice(0, 10) || 'N/A'} />
+            <Row label="Design amount" value={formatNaira(amounts.design)} />
+            {isPrint ? (
+              <>
+                <Row label="Printing amount" value={formatNaira(amounts.printing)} />
+                <Row label="Delivery amount" value={formatNaira(amounts.delivery)} />
+                {order.itemProvidedByCustomer ? <Row label="Pickup amount" value={formatNaira(amounts.pickup)} /> : null}
+                <Row label="Delivery address" value={deliveryAddress} />
+              </>
+            ) : null}
+            <View style={[styles.divider, { backgroundColor: theme.border }]} />
+            <Row label="Total amount" value={formatNaira(amounts.total)} bold />
+            <Row label="Payment status" value={order.paid ? 'PAID' : 'UNPAID'} bold />
+          </Card>
 
-            <View
-              style={{
-                marginTop: 10,
-                paddingHorizontal: 12,
-                paddingVertical: 4,
-                borderRadius: 20,
-                backgroundColor: statusMeta.bg,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 10,
-                  fontWeight: '800',
-                  letterSpacing: 1.5,
-                  color: statusMeta.color,
-                }}
-              >
-                {statusMeta.label}
-              </Text>
-            </View>
-          </View>
-
-          {/* --- Perforation with notches --- */}
-          <View style={{ position: 'relative' }}>
-            <TicketNotch color={theme.background} side="left" />
-            <TicketNotch color={theme.background} side="right" />
-            <View
-              style={{
-                marginHorizontal: 16,
-                borderBottomWidth: 2,
-                borderStyle: 'dashed',
-                borderColor: theme.perforation,
-              }}
-            />
-          </View>
-
-          {/* --- MIDDLE: Countdown + Title --- */}
-          <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
-            <Text
-              style={{
-                textAlign: 'center',
-                fontSize: 11,
-                letterSpacing: 2,
-                fontWeight: '600',
-                color: theme.subtext,
-                marginBottom: 12,
-              }}
-            >
-              {isCountdownExpired ? 'DELIVERY WINDOW CLOSED' : 'TIME REMAINING'}
-            </Text>
-
-            <View
-              style={{
-                flexDirection: 'row',
-                justifyContent: 'center',
-                alignItems: 'center',
-                marginBottom: 20,
-                opacity: isCountdownExpired ? 0.5 : 1,
-              }}
-            >
-              {timeLeft.map((part, index) => (
-                <React.Fragment key={`${part}-${countdownLabels[index]}`}>
-                  <View
-                    style={{
-                      alignItems: 'center',
-                      backgroundColor: isDark ? '#2A2A2A' : '#FBF9F5',
-                      borderRadius: 10,
-                      paddingVertical: 10,
-                      paddingHorizontal: 10,
-                      minWidth: 58,
-                      borderWidth: 1,
-                      borderColor: theme.border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: isCountdownExpired ? theme.subtext : theme.accent,
-                        fontSize: 22,
-                        fontWeight: '800',
-                        fontVariant: ['tabular-nums'],
-                      }}
-                    >
-                      {part}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 9,
-                        marginTop: 2,
-                        fontWeight: '600',
-                        letterSpacing: 1,
-                        color: theme.subtext,
-                      }}
-                    >
-                      {countdownLabels[index].toUpperCase()}
-                    </Text>
-                  </View>
-                  {index < timeLeft.length - 1 && (
-                    <Text
-                      style={{
-                        color: isCountdownExpired ? theme.subtext : theme.accent,
-                        fontSize: 18,
-                        fontWeight: '800',
-                        marginHorizontal: 4,
-                        marginBottom: 12,
-                      }}
-                    >
-                      :
-                    </Text>
-                  )}
-                </React.Fragment>
-              ))}
-            </View>
-
-            <Text
-              style={{
-                fontSize: 17,
-                fontWeight: '700',
-                textAlign: 'center',
-                color: theme.text,
-                marginBottom: 20,
-              }}
-            >
-              {orderTitle}
-            </Text>
-
-            <DashedDivider color={theme.perforation} />
-          </View>
-
-          {/* --- DETAILS SECTION --- */}
-          <View style={{ paddingHorizontal: 20, paddingTop: 4 }}>
-            <Text
-              style={{
-                fontSize: 11,
-                letterSpacing: 2,
-                fontWeight: '700',
-                color: theme.subtext,
-                marginBottom: 14,
-              }}
-            >
-              ORDER DETAILS
-            </Text>
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                Description
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: theme.text,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-                numberOfLines={3}
-              >
-                {order.description || 'N/A'}
-              </Text>
-            </View>
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                {isCustomer ? 'Designer' : 'Customer'}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '700',
-                  color: theme.accent,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-              >
-                {isCustomer
-                  ? order.providerProfile?.name ||
-                    order.orderRequest?.providerProfile?.name ||
-                    'Berrystamp Prints'
-                  : order.orderRequest?.customerProfile?.name || 'N/A'}
-              </Text>
-            </View>
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                Order date
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: theme.text,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-              >
-                {order.createdDate
-                  ? new Date(order.createdDate).toLocaleDateString()
-                  : order.createdAt
-                  ? new Date(order.createdAt).toLocaleDateString()
-                  : 'N/A'}
-              </Text>
-            </View>
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                Expected delivery
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: theme.text,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-              >
-                {order.deliveryDate || order.dateOfDelivery || 'N/A'}
-              </Text>
-            </View>
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                Payment status
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '700',
-                  color: order.paid ? '#2E7D32' : theme.danger,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-              >
-                {order.paid ? 'PAID' : 'UNPAID'}
-              </Text>
-            </View>
-
-            <DashedDivider color={theme.perforation} />
-
-            <View style={detailRowStyle}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                Design amount
-              </Text>
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: theme.text,
-                  flex: 0.58,
-                  textAlign: 'right',
-                }}
-              >
-                {formatNaira(order.designAmount || (!order.printingAmount ? order.totalAmount : 0) || 0)}
-              </Text>
-            </View>
-
-            {(String(order?.orderRequest?.orderType || order?.orderType || '')
-              .toUpperCase()
-              .includes('PRINT') ||
-              Boolean(
-                order?.orderRequest?.printRequest?.id ||
-                  order?.orderRequest?.printRequest?.mockName ||
-                  order?.orderRequest?.providerProfile?.profileType === 'PRINTER',
-              ) ||
-              toProfileType(role) === 'PRINTER' ||
-              Number(order?.printingAmount || 0) > 0 ||
-              Number(order?.deliveryAmount ?? order?.deliveryFee ?? 0) > 0) && (
-                <>
-                  <View style={detailRowStyle}>
-                    <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                      Printing amount
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '600',
-                        color: theme.text,
-                        flex: 0.58,
-                        textAlign: 'right',
-                      }}
-                    >
-                      {formatNaira(order.printingAmount || 0)}
-                    </Text>
-                  </View>
-
-                  <View style={detailRowStyle}>
-                    <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                      Delivery fee
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '600',
-                        color: theme.text,
-                        flex: 0.58,
-                        textAlign: 'right',
-                      }}
-                    >
-                      {formatNaira(order.deliveryAmount ?? order.deliveryFee ?? 0)}
-                    </Text>
-                  </View>
-
-                  {(order.itemProvidedByCustomer || Number(order.pickupAmount || 0) > 0) && (
-                    <View style={detailRowStyle}>
-                      <Text style={{ fontSize: 12, fontWeight: '500', color: theme.subtext, flex: 0.42 }}>
-                        Pickup amount
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 13,
-                          fontWeight: '600',
-                          color: theme.text,
-                          flex: 0.58,
-                          textAlign: 'right',
-                        }}
-                      >
-                        {formatNaira(order.pickupAmount || 0)}
-                      </Text>
+          <Card>
+            {renderActions()}
+            {!hideCountdown && deadline ? (
+              <View style={{ marginTop: 16 }}>
+                <Text style={{ textAlign: 'center', color: theme.sub, fontSize: 11, letterSpacing: 1.5, fontWeight: '700', marginBottom: 10 }}>
+                  {timeLeft.every((p) => p === '00') ? 'DELIVERY WINDOW CLOSED' : 'TIME REMAINING'}
+                </Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
+                  {timeLeft.map((part, i) => (
+                    <View key={countdownLabels[i]} style={[styles.timeBox, { backgroundColor: theme.input }]}>
+                      <Text style={{ color: theme.accent, fontSize: 20, fontWeight: '800' }}>{part}</Text>
+                      <Text style={{ color: theme.sub, fontSize: 9, fontWeight: '700' }}>{countdownLabels[i].toUpperCase()}</Text>
                     </View>
-                  )}
-                </>
-              )}
-          </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </Card>
 
-          {/* --- TOTAL BLOCK --- */}
-          <View
-            style={{
-              backgroundColor: isDark ? '#262626' : '#FBF9F5',
-              marginHorizontal: 16,
-              borderRadius: 12,
-              paddingVertical: 14,
-              paddingHorizontal: 16,
-              marginTop: 8,
-              flexDirection: 'row',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: theme.border,
-            }}
-          >
-            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.text, letterSpacing: 1 }}>
-              TOTAL
-            </Text>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: theme.accent }}>
-              {formatNaira(order.totalAmount || 0)}
-            </Text>
-          </View>
+          {renderDesignSection()}
+          {renderChat()}
 
-          {/* --- BOTTOM STUB --- */}
-          <View style={{ position: 'relative', marginTop: 20 }}>
-            <TicketNotch color={theme.background} side="left" />
-            <TicketNotch color={theme.background} side="right" />
-            <View
-              style={{
-                marginHorizontal: 16,
-                borderBottomWidth: 2,
-                borderStyle: 'dashed',
-                borderColor: theme.perforation,
-              }}
-            />
-          </View>
+          {canTerminate ? (
+            <Btn label="Terminate Order" kind="danger" onPress={() => setCancelOpen(true)} />
+          ) : null}
 
-          <View style={{ alignItems: 'center', paddingVertical: 18 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 32, marginBottom: 8 }}>
-              {[3, 1, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 1, 3, 2, 1, 3, 1, 2, 2, 1, 3].map((w, i) => (
-                <View
-                  key={i}
-                  style={{
-                    width: w,
-                    height: 28,
-                    backgroundColor: theme.text,
-                    marginHorizontal: 1,
-                  }}
-                />
-              ))}
-            </View>
-            <Text
-              style={{
-                fontSize: 10,
-                letterSpacing: 4,
-                color: theme.subtext,
-                fontWeight: '600',
-              }}
-            >
-              {String(orderCode).toUpperCase()}
-            </Text>
-          </View>
-        </View>
-
-        <Text
-          style={{
-            textAlign: 'center',
-            fontSize: 11,
-            color: theme.subtext,
-            marginTop: 20,
-            letterSpacing: 1,
-          }}
-        >
-          {isDelivered
-            ? 'This order has been delivered'
-            : isTerminated
-            ? 'This order has been cancelled'
-            : isCountdownExpired
-            ? 'The delivery window for this order has closed'
-            : 'Thank you for your order'}
-        </Text>
-      </ScrollView>
-
-      {/* Footer Actions — role-aware */}
-      {showFooterActions ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            paddingHorizontal: 20,
-            paddingVertical: 14,
-            borderTopWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.background,
-            gap: 8,
-          }}
-        >
-          {/* CUSTOMER: Deliver */}
-          {isCustomer && canDeliver && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                backgroundColor: theme.accent,
-                borderRadius: 10,
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 14,
-              }}
-              onPress={handleDeliverOrder}
-            >
-              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>
-                Deliver order
-              </Text>
-            </TouchableOpacity>
-          )}
-
-          {/* CUSTOMER: Cancel (with dispute) */}
-          {isCustomer && canCancel && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                borderWidth: 1,
-                borderColor: theme.danger,
-                borderRadius: 10,
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 14,
-              }}
-              onPress={handleCustomerCancel}
-            >
-              <Text style={{ fontSize: 15, fontWeight: '600', color: theme.danger }}>
-                Cancel order
-              </Text>
-            </TouchableOpacity>
-          )}
-
-          {/* PROVIDER: Deliver */}
-          {isProvider && canDeliver && (
-            <TouchableOpacity
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                backgroundColor: theme.accent,
-                borderRadius: 10,
-                alignItems: 'center',
-                justifyContent: 'center',
-                paddingVertical: 14,
-              }}
-              onPress={handleDeliverOrder}
-            >
-              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>
-                Deliver order
-              </Text>
-            </TouchableOpacity>
-          )}
-
-          {/* PROVIDER: Decline + Cancel */}
-          {isProvider && canCancel && (
-            <>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={{
-                  flex: 1,
-                  borderWidth: 1,
-                  borderColor: theme.warning,
-                  borderRadius: 10,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  paddingVertical: 14,
-                }}
-                onPress={handleDeclineOrder}
-              >
-                <Text style={{ fontSize: 15, fontWeight: '600', color: theme.warning }}>
-                  Decline
+          {showAutograph ? (
+            <Card style={{ alignItems: 'center', gap: 10 }}>
+              <Ionicons name="ribbon-outline" size={30} color={theme.sub} />
+              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 16 }}>Digital Autograph</Text>
+              <View style={{ backgroundColor: '#FEF3C7', borderRadius: 10, padding: 12 }}>
+                <Text style={{ color: '#92400E', fontSize: 12, textAlign: 'center', lineHeight: 18 }}>
+                  Digital Autograph: (Design ownership is issued to the customer. No artist can sell this design to another customer, securing your brand identity and exclusivity of your design.)
                 </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                style={{
-                  flex: 1,
-                  borderWidth: 1,
-                  borderColor: theme.danger,
-                  borderRadius: 10,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  paddingVertical: 14,
-                }}
-                onPress={handleProviderCancel}
-              >
-                <Text style={{ fontSize: 15, fontWeight: '600', color: theme.danger }}>
-                  Cancel order
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
-      ) : (
-        <View
-          style={{
-            paddingHorizontal: 20,
-            paddingVertical: 14,
-            borderTopWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.background,
-            alignItems: 'center',
-          }}
-        >
-          <Text style={{ fontSize: 12, fontWeight: '600', color: theme.subtext, letterSpacing: 1 }}>
-            {isDelivered
-              ? 'ORDER COMPLETED'
-              : isTerminated
-              ? 'ORDER CANCELLED'
-              : 'DELIVERY WINDOW CLOSED'}
-          </Text>
-        </View>
-      )}
-
-      {/* Dispute modal (cross-platform customer cancellation) */}
-      {dispute && (
-        <View
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            justifyContent: 'flex-end',
-          }}
-        >
-          <View
-            style={{
-              backgroundColor: theme.ticketBg,
-              padding: 20,
-              borderTopLeftRadius: 20,
-              borderTopRightRadius: 20,
-              paddingBottom: 28,
-            }}
-          >
-            <Text style={{ fontSize: 17, fontWeight: '700', color: theme.text, marginBottom: 4 }}>
-              Cancellation details
-            </Text>
-            <Text style={{ fontSize: 13, color: theme.subtext, marginBottom: 12 }}>
-              {dispute.disputeType.replace(/_/g, ' ').toLowerCase()}
-            </Text>
-
-            <TextInput
-              value={disputeComment}
-              onChangeText={setDisputeComment}
-              placeholder="Describe the issue (optional)"
-              placeholderTextColor={theme.subtext}
-              multiline
-              style={{
-                minHeight: 90,
-                borderWidth: 1,
-                borderColor: theme.border,
-                borderRadius: 10,
-                padding: 12,
-                color: theme.text,
-                backgroundColor: theme.background,
-                textAlignVertical: 'top',
-                marginBottom: 16,
-              }}
-            />
-
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                onPress={() => {
-                  setDispute(null);
-                  setDisputeComment('');
-                }}
-                style={{
-                  flex: 1,
-                  paddingVertical: 13,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: theme.border,
-                  alignItems: 'center',
-                }}
-              >
-                <Text style={{ color: theme.text, fontWeight: '600' }}>Back</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                disabled={submittingDispute}
-                onPress={submitCustomerCancel}
-                style={{
-                  flex: 1,
-                  paddingVertical: 13,
-                  borderRadius: 10,
-                  backgroundColor: theme.danger,
-                  alignItems: 'center',
-                  opacity: submittingDispute ? 0.6 : 1,
-                }}
-              >
-                {submittingDispute ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Submit</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      )}
+              </View>
+              <View style={{ alignSelf: 'stretch' }}>
+                <Btn label="Download Autograph" icon="download-outline" loading={busy === 'autograph'} onPress={handleDownloadAutograph} />
+              </View>
+              <Text style={{ color: '#2563EB', fontSize: 12 }}>Your digital proof of purchase</Text>
+            </Card>
+          ) : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       {alertElement}
+
+      <Modal visible={!!viewImage} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setViewImage(null)}>
+        <Pressable style={styles.viewer} onPress={() => setViewImage(null)}>
+          {viewImage ? <Image source={{ uri: viewImage }} style={{ width: '100%', height: '80%' }} contentFit="contain" /> : null}
+          <Text style={{ color: '#fff', marginTop: 12 }}>Tap anywhere to close</Text>
+        </Pressable>
+      </Modal>
+
+      <BottomSheetModal
+        visible={logisticsOpen}
+        onClose={() => {
+          setLogisticsOpen(false);
+          setLogisticsAck(true);
+        }}
+      >
+        <View style={{ alignItems: 'center', gap: 8 }}>
+          <Ionicons name="information-circle" size={48} color={theme.accent} />
+          <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>Contact logistics</Text>
+          <Text style={{ color: theme.sub, textAlign: 'center', marginBottom: 8 }}>
+            This feature is currently not available. Employ local logistics.
+          </Text>
+          <View style={{ alignSelf: 'stretch' }}>
+            <Btn
+              label="Okay"
+              onPress={() => {
+                setLogisticsOpen(false);
+                setLogisticsAck(true);
+              }}
+            />
+          </View>
+        </View>
+      </BottomSheetModal>
+
+      <BottomSheetModal visible={reviewOpen} onClose={() => setReviewOpen(false)}>
+        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700', marginBottom: 12 }}>
+          Please write your feedback message to the designer
+        </Text>
+        <TextInput
+          value={reviewComment}
+          onChangeText={setReviewComment}
+          placeholder="Write message"
+          placeholderTextColor={theme.sub}
+          multiline
+          style={[styles.textarea, { backgroundColor: theme.input, color: theme.text }]}
+        />
+        <Btn label="Send Review" loading={busy === 'review'} onPress={handleSubmitReview} />
+      </BottomSheetModal>
+
+      <BottomSheetModal visible={cancelOpen} onClose={() => setCancelOpen(false)}>
+        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700', marginBottom: 4 }}>You are about to cancel this order</Text>
+        <Text style={{ color: theme.sub, fontSize: 13, marginBottom: 12 }}>
+          This action cannot be undone and you will not be refunded upon order termination.
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          {DISPUTE_TYPES.map((d) => (
+            <TouchableOpacity
+              key={d.value}
+              onPress={() => setDisputeType(d.value)}
+              style={[
+                styles.pill,
+                { borderColor: disputeType === d.value ? theme.accent : theme.border, backgroundColor: disputeType === d.value ? theme.accent + '22' : 'transparent' },
+              ]}
+            >
+              <Text style={{ color: disputeType === d.value ? theme.accent : theme.text, fontSize: 12, fontWeight: '600' }}>{d.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TextInput
+          value={disputeComment}
+          onChangeText={setDisputeComment}
+          placeholder="Describe the issue (optional)"
+          placeholderTextColor={theme.sub}
+          multiline
+          style={[styles.textarea, { backgroundColor: theme.input, color: theme.text, height: 90 }]}
+        />
+        <Btn label="Cancel Order" kind="danger" loading={busy === 'cancel'} onPress={handleTerminate} />
+      </BottomSheetModal>
+
+      <BottomSheetModal visible={approvedOpen} onClose={() => setApprovedOpen(false)}>
+        <View style={{ alignItems: 'center', gap: 8 }}>
+          <Ionicons name="thumbs-up" size={56} color={theme.sub} />
+          <Text style={{ color: theme.text, fontSize: 20, fontWeight: '800' }}>Thank you</Text>
+          <Text style={{ color: theme.sub, textAlign: 'center', marginBottom: 8 }}>
+            Please, kindly take a few minutes to rate and review your experience with the {isPrint ? 'printer' : 'designer'}.
+          </Text>
+          <View style={{ alignSelf: 'stretch', gap: 10 }}>
+            <Btn
+              label="Rate Now"
+              onPress={() => {
+                setApprovedOpen(false);
+                router.push({ pathname: '/shop-reviews', params: { profileId: String(providerProfile?.id ?? '') } });
+              }}
+            />
+            <Btn label="Back to Home" kind="secondary" onPress={() => { setApprovedOpen(false); router.replace('/(tabs)'); }} />
+          </View>
+        </View>
+      </BottomSheetModal>
     </SafeAreaView>
+    </ThemeCtx.Provider>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-  },
-  centeredWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
+  safe: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 10 },
+  headerTitle: { flex: 1, fontSize: 17, fontWeight: '700' },
+  chip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14 },
+  card: { borderRadius: 16, borderWidth: 1, padding: 16 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8 },
+  sectionTitle: { fontSize: 16, fontWeight: '800' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingVertical: 5, gap: 12 },
+  rowLabel: { fontSize: 13, flex: 0.45 },
+  rowValue: { fontSize: 13, flex: 0.55, textAlign: 'right' },
+  divider: { height: 1, marginVertical: 8 },
+  btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingVertical: 14, paddingHorizontal: 18 },
+  btnText: { fontSize: 15, fontWeight: '700' },
+  designImg: { width: 120, height: 100, borderRadius: 12 },
+  mockImg: { width: '100%', height: 200, borderRadius: 12 },
+  thumb: { width: 88, height: 88, borderRadius: 10, marginRight: 10 },
+  fileRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, padding: 8, marginBottom: 8 },
+  reviewItem: { borderWidth: 1, borderRadius: 12, padding: 12, marginTop: 10 },
+  chatInputRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 14, paddingHorizontal: 12, marginTop: 12 },
+  timeBox: { alignItems: 'center', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, minWidth: 56 },
+  viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', alignItems: 'center', justifyContent: 'center' },
+  textarea: { borderRadius: 12, padding: 12, height: 140, textAlignVertical: 'top', marginBottom: 14 },
+  pill: { borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7 },
 });

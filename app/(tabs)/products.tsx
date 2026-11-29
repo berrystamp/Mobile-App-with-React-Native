@@ -69,7 +69,7 @@ function ProductCard({
 }) {
   const isDark = useColorScheme() === 'dark';
   const price = getLowestPrice(design);
-  const artistName = `${design.profile.firstName} ${design.profile.lastName}`.trim() || design.profile.username;
+  const artistName = design.designerName || design.designerShopName || `${design.profile.firstName} ${design.profile.lastName}`.trim() || design.profile.username;
   const imageUrl = design.imagePath?.startsWith('http') ? design.imagePath : design.imagePath ? `https://berrystamp-backend-production.up.railway.app/${design.imagePath}` : '';
   const isLocked = Boolean(
     design.locked ||
@@ -125,10 +125,10 @@ function ProductCard({
         </TouchableOpacity>
       </View>
       <View className="px-1">
-        <Text numberOfLines={1} className="mb-1 text-[14px] font-semibold text-[#1C1C1E] dark:text-white">
+        <Text numberOfLines={1} className="mb-1 text-[15px] font-semibold text-[#1C1C1E] dark:text-white">
           {design.title}
         </Text>
-        <Text numberOfLines={1} className="mb-1.5 text-[12px] text-[#8E8E93]">
+        <Text numberOfLines={1} className="mb-1.5 text-[13px] text-[#5F5F68] dark:text-[#B5B5BD]">
           by {artistName}
         </Text>
         <View className="flex-row items-center justify-between">
@@ -535,7 +535,7 @@ function ProductDetailScreen({
             </View>
 
             <Text className="text-[24px] font-extrabold text-[#3E2F8A] dark:text-[#A993FF]">
-              {formatNaira(lowestPrice)}
+              {formatNaira(selectedMock?.price || lowestPrice)}
             </Text>
           </View>
 

@@ -1,3 +1,5 @@
+import { resolveOrderAmounts } from "@/lib/orders";
+import { paymentCallbackUrl } from "@/lib/sharing";
 import BottomSheetModal from "@/components/common/BottomSheetModal";
 import { getAccountProfile } from '@/lib/accountProfile';
 import { toProfileType, useAuthStore } from '@/store/authStore';
@@ -197,7 +199,7 @@ const normalizeOrderDetail = (raw: any) => {
       req?.deliveryFee ??
       0,
   );
-  const printingAmount = Number(body.printingAmount ?? body.printingFee ?? 0);
+  const printingAmountRaw = Number(body.printingAmount ?? body.printingFee ?? body.printAmount ?? 0);
   const pickupAmount = Number(body.pickupAmount ?? body.itemPickupAmount ?? 0);
 
   const hasPrintReq = Boolean(
@@ -207,7 +209,7 @@ const normalizeOrderDetail = (raw: any) => {
       printReq?.sourceOfItem ||
       printReq?.size ||
       printReq?.colour ||
-      printingAmount > 0 ||
+      printingAmountRaw > 0 ||
       req?.providerProfile?.profileType === "PRINTER",
   );
   const hasCustomReq = Boolean(
@@ -218,6 +220,15 @@ const normalizeOrderDetail = (raw: any) => {
       req?.providerProfile?.profileType === "DESIGNER",
   );
   
+  const isPrintOrder =
+    String(req?.orderType || body.orderType || "").toUpperCase() === "PRINT" ||
+    (!req?.orderType && !body.orderType && hasPrintReq);
+  const resolvedAmounts = resolveOrderAmounts(
+    { ...body, printingAmount: printingAmountRaw, deliveryAmount, pickupAmount },
+    isPrintOrder,
+  );
+  const printingAmount = resolvedAmounts.printing;
+
   const coverImageUrl =
     printReq?.mockItemUrl ||
     printReq?.designCoverImage?.url ||
@@ -512,9 +523,12 @@ export default function ChatScreen() {
                 .map((m) => getBackendMessageId(m.raw) || m.id)
                 .filter((id): id is string => Boolean(id && String(id) !== String(messageId)));
               if (unreadIncomingIds.length > 0) {
-                await Promise.allSettled(
-                  unreadIncomingIds.slice(-5).map((id) => ApiService.markMessageAsRead(String(id))),
-                );
+                const pending = unreadIncomingIds.slice(-40);
+                for (let i = 0; i < pending.length; i += 10) {
+                  await Promise.allSettled(
+                    pending.slice(i, i + 10).map((id) => ApiService.markMessageAsRead(String(id))),
+                  );
+                }
               }
               const response = await ApiService.getConversations(0, 80);
               useConversationStore.getState().setResponse(response);
@@ -1114,13 +1128,9 @@ export default function ChatScreen() {
     if (!detail?.id) return;
     setInitializingPayment(true);
     try {
-      const callbackUrl = `/order/${detail.id}`;
       const res = await ApiService.payForOrder(detail.id, {
-        callback: callbackUrl,
+        callback: paymentCallbackUrl(detail.id),
         orderId: Number(detail.id),
-        // The backend must forward this list to Paystack's transaction
-        // initialization request as the `channels` field.
-        channels: ["card", "bank", "bank_transfer", "ussd", "qr", "mobile_money", "eft"],
       });
       const body = res?.responseBody || res || {};
       const authorizationUrl = body?.authorizationUrl || body?.authorization_url || body?.data?.authorization_url || body?.data?.authorizationUrl || body?.paymentUrl || body?.url || "";
@@ -1191,8 +1201,8 @@ export default function ChatScreen() {
             <TouchableOpacity onPress={() => setSelectedImage(imageUrl)} activeOpacity={0.85}>
               <Image
                 source={{ uri: imageUrl }}
-                style={{ width: 112, height: 124, borderRadius: 8 }}
-                contentFit="cover"
+                style={{ width: 112, height: 124, borderRadius: 8, backgroundColor: isDark ? "#1e293b" : "#f1f5f9" }}
+                contentFit="contain"
                 onError={() => setFailedOrderImages((prev) => ({ ...prev, [cardKey]: true }))}
               />
             </TouchableOpacity>
@@ -1600,28 +1610,45 @@ export default function ChatScreen() {
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 460 }}>
-              <View className="items-center mb-5">
-                {selectedOrderRequest?.coverImageUrl && !failedOrderImages[`modal-${selectedOrderRequest?.id}`] ? (
-                  <Image
-                    source={{ uri: selectedOrderRequest.coverImageUrl }}
-                    style={{ width: 140, height: 140, borderRadius: 8 }}
-                    contentFit="cover"
-                    onError={() =>
-                      setFailedOrderImages((prev) => ({ ...prev, [`modal-${selectedOrderRequest?.id}`]: true }))
-                    }
-                  />
-                ) : (
-                  <View className="items-center justify-center bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700" style={{ width: 140, height: 140 }}>
-                    <Image
-                      source={isDark ? require('@/assets/logo02.png') : require('@/assets/logo01.png')}
-                      style={{ width: 92, height: 92 }}
-                      contentFit="contain"
-                    />
+              <View className="flex-row justify-center gap-4 mb-5">
+                {[
+                  {
+                    key: "design",
+                    label: isPrintDetail(selectedOrderRequest) ? "Item design" : "Item preview",
+                    uri: isPrintDetail(selectedOrderRequest)
+                      ? selectedOrderRequest?.designFrontImageUrl || selectedOrderRequest?.coverImageUrl
+                      : selectedOrderRequest?.coverImageUrl,
+                  },
+                  ...(isPrintDetail(selectedOrderRequest) && selectedOrderRequest?.mockItemUrl
+                    ? [{ key: "mockup", label: "Mockup", uri: selectedOrderRequest.mockItemUrl }]
+                    : []),
+                ].map((item) => (
+                  <View key={item.key} className="items-center">
+                    {item.uri && !failedOrderImages[`modal-${item.key}-${selectedOrderRequest?.id}`] ? (
+                      <TouchableOpacity activeOpacity={0.85} onPress={() => setSelectedImage(item.uri)}>
+                        <Image
+                          source={{ uri: item.uri }}
+                          style={{ width: 130, height: 130, borderRadius: 8, backgroundColor: isDark ? "#1e293b" : "#f1f5f9" }}
+                          contentFit="contain"
+                          onError={() =>
+                            setFailedOrderImages((prev) => ({ ...prev, [`modal-${item.key}-${selectedOrderRequest?.id}`]: true }))
+                          }
+                        />
+                      </TouchableOpacity>
+                    ) : (
+                      <View className="items-center justify-center bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700" style={{ width: 130, height: 130 }}>
+                        <Image
+                          source={isDark ? require('@/assets/logo02.png') : require('@/assets/logo01.png')}
+                          style={{ width: 84, height: 84 }}
+                          contentFit="contain"
+                        />
+                      </View>
+                    )}
+                    <Text className="text-[13px] text-slate-500 dark:text-slate-400 mt-2">{item.label}</Text>
                   </View>
-                )}
-                <Text className="text-[13px] text-slate-500 dark:text-slate-400 mt-2">Item preview</Text>
+                ))}
               </View>
-              
+
               {isPrintDetail(selectedOrderRequest) ? (
                 <>
                   {selectedOrderRequest?.mockName && (
@@ -1892,6 +1919,18 @@ export default function ChatScreen() {
                 </>
               )}
             </ScrollView>
+
+            {selectedOrderDetail?.id ? (
+              <TouchableOpacity
+                className="mt-3 items-center py-2"
+                onPress={() => {
+                  setShowOrderDetails(false);
+                  router.push({ pathname: "/order/[id]", params: { id: String(selectedOrderDetail.id) } });
+                }}
+              >
+                <Text className="text-[13px] font-semibold text-[#4A3298]">Open full order page</Text>
+              </TouchableOpacity>
+            ) : null}
 
             {selectedOrderDetail && isProvider && isReviewStatus(selectedOrderDetail.orderStatus) && (
               <View className="mt-4 flex-row gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">

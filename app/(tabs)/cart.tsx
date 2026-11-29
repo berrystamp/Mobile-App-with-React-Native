@@ -82,6 +82,7 @@ export default function CartScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
   const CARD_WIDTH = Math.max(136, (screenWidth - 48) / 2);
+  const [fillMap, setFillMap] = useState<Record<string, boolean>>({});
   const bottomNavHeight = 60 + Math.max(insets.bottom, Platform.OS === "ios" ? 12 : 8);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -379,7 +380,6 @@ export default function CartScreen() {
 
   const validatePreferences = (): boolean => {
     const errors: PreferenceErrors = {};
-    if (!estimatedAmount?.trim()) errors.estimatedAmount = "Budget is required";
     if (!deliveryDate?.trim()) errors.deliveryDate = "Delivery date is required";
     if (!deliveryAddress?.trim())
       errors.deliveryAddress = "Delivery address is required";
@@ -1036,16 +1036,20 @@ export default function CartScreen() {
               )}
             </TouchableOpacity>
 
-            <View style={{ position: "relative" }}>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setFillMap((prev) => ({ ...prev, [String(item.id)]: !prev[String(item.id)] }))}
+              style={{ position: "relative" }}
+            >
               <Image
                 source={item.imageSource}
                 style={{
-                  width: 72,
-                  height: 72,
+                  width: 84,
+                  height: 84,
                   borderRadius: 10,
                   backgroundColor: isDark ? "#2C2C2E" : "#F2F2F5",
                 }}
-                contentFit="cover"
+                contentFit={fillMap[String(item.id)] ? "cover" : "contain"}
                 cachePolicy="memory-disk"
                 transition={150}
               />
@@ -1066,7 +1070,7 @@ export default function CartScreen() {
                   <Ionicons name="lock-closed" size={12} color={isDark ? "#A993FF" : "#3B2D85"} />
                 </View>
               )}
-            </View>
+            </TouchableOpacity>
 
             <View style={{ flex: 1, marginLeft: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>

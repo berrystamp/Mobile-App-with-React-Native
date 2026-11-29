@@ -178,7 +178,7 @@ function HomeDesignCard({
         <Text
           style={[
             styles.designArtist,
-            { color: isDark ? "#B3B3B3" : "#7F7F7F" },
+            { color: isDark ? "#C4C4C4" : "#5F5F5F" },
           ]}
           numberOfLines={1}
         >
@@ -1293,16 +1293,16 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   designTitle: {
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: "600",
     marginBottom: 4,
   },
   designArtist: {
-    fontSize: 10,
+    fontSize: 12,
     marginBottom: 8,
   },
   designPrice: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "700",
   },
   emptyText: {

@@ -12,6 +12,7 @@ import ApiService from "@/services/apiClient";
 import { Ionicons } from "@expo/vector-icons";
 import Slider from "@react-native-community/slider";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
     ScrollView,
@@ -27,6 +28,7 @@ const sortOptions = ["Recently added", "Low Price", "High Price"];
 
 const FilterScreen = () => {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const isDark = useColorScheme() === "dark";
 
   // --- State ---
@@ -118,7 +120,10 @@ const FilterScreen = () => {
     await setSearchFilters({
       productCategories: selectedProductCategories,
       designCategories: selectedDesignCategories,
-      priceRange,
+      priceRange:
+        priceRange[0] > priceRange[1]
+          ? ([priceRange[1], priceRange[0]] as [number, number])
+          : priceRange,
       sortBy,
     });
     router.back();
@@ -328,11 +333,14 @@ const FilterScreen = () => {
                   onChangeText={(value) => {
                     const parsed = Number(value.replace(/[^0-9]/g, "")) || 0;
                     setPriceRange((current) =>
-                      bound === "min"
-                        ? [Math.min(parsed, current[1]), current[1]]
-                        : [current[0], Math.max(parsed, current[0])],
+                      bound === "min" ? [parsed, current[1]] : [current[0], parsed],
                     );
                   }}
+                  onEndEditing={() =>
+                    setPriceRange((current) =>
+                      current[0] > current[1] ? [current[1], current[0]] : current,
+                    )
+                  }
                   keyboardType="number-pad"
                   selectTextOnFocus
                   style={[styles.priceInput, { color: theme.text }]}
@@ -402,7 +410,7 @@ const FilterScreen = () => {
       </ScrollView>
 
       {/* Footer */}
-      <View style={[styles.footer, { backgroundColor: theme.background }]}>
+      <View style={[styles.footer, { backgroundColor: theme.background, paddingBottom: Math.max(insets.bottom, 24) + 16 }]}>
         <TouchableOpacity style={styles.applyButton} onPress={handleApply}>
           <Text style={styles.applyText}>Apply</Text>
         </TouchableOpacity>

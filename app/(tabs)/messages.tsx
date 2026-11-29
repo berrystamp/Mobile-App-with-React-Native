@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, SafeAreaView, Text, TextInput, TouchableOpacity, View, useColorScheme } from 'react-native';
 
@@ -35,6 +36,7 @@ const reportReasons = [
 
 export default function MessagesScreen() {
   const router = useRouter();
+  const safeInsets = useSafeAreaInsets();
   const isDark = useColorScheme() === 'dark';
   const role = useAuthStore((state) => state.role);
   const initialCached = useMemo(() => getMemoryConversations(role), [role]);
@@ -307,7 +309,7 @@ export default function MessagesScreen() {
             renderItem={({ item }) => (
               <ConversationRow conversation={item} onPress={openConversation} onLongPress={openActionSheet} />
             )}
-            contentContainerStyle={{ paddingBottom: 24 }}
+            contentContainerStyle={{ paddingBottom: 60 + Math.max(safeInsets.bottom, 8) + 48 }}
             showsVerticalScrollIndicator={false}
             onRefresh={() => {
               setRefreshing(true);

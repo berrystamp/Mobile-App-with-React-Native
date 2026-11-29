@@ -211,7 +211,7 @@ export default function ManageOrderScreen() {
         <ScrollView
           style={{ flex: 1 }}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={[styles.scrollContent]}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 60 + Math.max(insets.bottom, 8) + 48 }]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.pillActive} />}
         >
           {loading ? (

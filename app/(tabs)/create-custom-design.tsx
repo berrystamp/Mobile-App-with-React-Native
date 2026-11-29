@@ -60,7 +60,21 @@ export default function CustomDesignScreen() {
       const conversationId = body?.conversationId || body?.conversation?.id || body?.orderRequest?.conversationId;
       const orderId = body?.orderId || body?.order?.id || body?.id;
 
-      // Clear draft after request succeeds before routing to chat
+      const selectedMock = productContext?.availableMocks?.find(
+        (m) => Number(m.id) === Number(productContext?.selectedMockId),
+      );
+      const mockupImage = selectedMock?.imagePath || productContext?.sourceDesignImage || '';
+      if (mockupImage && productContext?.designerId) {
+        try {
+          await ApiService.sendMessage({
+            toProfileId: Number(productContext.designerId),
+            content: mockupImage,
+            caption: selectedMock?.name ? `Selected mockup: ${selectedMock.name}` : 'Selected mockup',
+            chatType: 'FILE',
+          });
+        } catch {}
+      }
+
       clearDraft();
 
       router.replace({

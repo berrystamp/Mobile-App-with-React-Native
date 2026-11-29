@@ -6,7 +6,7 @@ const READ_CONVERSATIONS_STORAGE_KEY = 'berrystamp_read_conversations_v1';
 const DELETED_CONVERSATIONS_STORAGE_KEY = 'berrystamp_deleted_conversations_v1';
 const CONVERSATIONS_CACHE_PREFIX = 'berrystamp_conversations_cache_v1_';
 const MESSAGES_CACHE_PREFIX = 'berrystamp_messages_cache_v1_';
-const ORDER_DETAIL_CACHE_KEY = 'berrystamp_order_detail_cache_v1';
+const ORDER_DETAIL_CACHE_KEY = 'berrystamp_order_detail_cache_v2';
 
 const localReadMap = new Map<string, { timestampMs: number; lastMessageId?: string }>();
 const deletedConversationIds = new Set<string>();

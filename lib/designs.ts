@@ -86,6 +86,7 @@ interface BackendMock {
   name?: string;
   category?: string;
   limitedStatus?: boolean;
+  fixedPrice?: number | null;
   image?: BackendImage | null;
   imageUrl?: string;
   previewImageUrl?: string;
@@ -224,7 +225,9 @@ export function isInfluencerDesign(input: any): boolean {
   );
 }
 
-export function normalizeMock(mock: BackendMock, amount = 0): Mock {
+export function normalizeMock(mock: BackendMock, amount = 0, usesFixedPrice = false): Mock {
+  const fixedPrice =
+    mock.fixedPrice != null && Number.isFinite(Number(mock.fixedPrice)) ? Number(mock.fixedPrice) : undefined;
   const rawSizesInput = mock.sizes ?? (mock as any).availableSizes;
   const rawSizes = Array.isArray(rawSizesInput)
     ? rawSizesInput.map(String).map((s) => s.trim()).filter(Boolean)
@@ -245,7 +248,8 @@ export function normalizeMock(mock: BackendMock, amount = 0): Mock {
         mock.thumbnailImageUrl ||
         "",
     ),
-    price: amount,
+    price: usesFixedPrice && fixedPrice != null ? amount + fixedPrice : amount,
+    fixedPrice,
     available: (mock.availableQty || 0) > 0,
     availableQty: mock.availableQty,
     limitedStatus: Boolean(mock.limitedStatus),
@@ -290,8 +294,9 @@ export function normalizeDesign(input: BackendDesign): Design {
   );
   const title = input.title || input.name || "Untitled design";
   const amount = input.amount || 0;
-  const normalizedMocks = (input.mocks || []).map((mock) => normalizeMock(mock, amount));
   const printerId = input.printer?.id ?? input.printerId ?? undefined;
+  const usesFixedPrice = Boolean(printerId) || isInfluencerDesign(input);
+  const normalizedMocks = (input.mocks || []).map((mock) => normalizeMock(mock, amount, usesFixedPrice));
   const printerName = input.printer?.name || input.printer?.userName || undefined;
   const openForCustomization = input.openForCustomization ?? true;
   const locked = Boolean(

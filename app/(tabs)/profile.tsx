@@ -276,7 +276,7 @@ export default function ProfileScreen() {
         onClose={() => setBrowserVisible(false)}
       />
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 60 + Math.max(insets.bottom, 8) + 48 }} showsVerticalScrollIndicator={false}>
         {/* Purple header banner */}
         <View
           style={{

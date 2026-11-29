@@ -272,6 +272,12 @@ export default function EditProfileScreen() {
     (GeocodedAddress & { city?: string; state?: string; country?: string; postalCode?: string }) | null
   >(null);
   const [savingLocation, setSavingLocation] = useState(false);
+  const [showCurrentLocation, setShowCurrentLocation] = useState(false);
+  const [savedLocationLabel, setSavedLocationLabel] = useState("");
+  const [savedLocationCoords, setSavedLocationCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [deviceLocation, setDeviceLocation] = useState<{ name: string; latitude: number; longitude: number } | null>(null);
+  const [detectingDevice, setDetectingDevice] = useState(false);
+  const [deviceLocationError, setDeviceLocationError] = useState<string | null>(null);
   const [nextLocationUpdate, setNextLocationUpdate] = useState<Date | null>(null);
   const locationStorageKey = 'shop-location-updated:' + user?.id + ':' + role;
 
@@ -310,6 +316,21 @@ export default function EditProfileScreen() {
       const profilePic = currentProfile?.profileImage?.url || currentProfile?.profilePic || normalized.profilePicturePath || "";
       const coverPic = currentProfile?.coverPic || currentProfile?.coverPhotoPath || currentProfile?.coverImage?.url || normalized.coverPic || "";
 
+      const addressObj = currentProfile?.address && typeof currentProfile.address === "object" ? currentProfile.address : null;
+      setSavedLocationLabel(
+        String(
+          merged.address ||
+            [merged.city, merged.state].filter(Boolean).join(", ") ||
+            currentProfile?.location ||
+            addressObj?.address ||
+            addressObj?.name ||
+            [addressObj?.city, addressObj?.state].filter(Boolean).join(", ") ||
+            "",
+        ).trim(),
+      );
+      const lat = Number(addressObj?.latitude ?? currentProfile?.latitude);
+      const lng = Number(addressObj?.longitude ?? currentProfile?.longitude);
+      setSavedLocationCoords(Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { latitude: lat, longitude: lng } : null);
       setFullName(merged.fullName || "");
       setBrandName(currentProfile?.name || currentProfile?.userName || "");
       setBio(currentProfile?.bio || "");
@@ -441,6 +462,37 @@ export default function EditProfileScreen() {
       setFetchingCurrentLocation(false);
     }
   }, []);
+
+  const detectDeviceLocation = useCallback(async () => {
+    setDetectingDevice(true);
+    setDeviceLocationError(null);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") {
+        setDeviceLocationError("Location permission is required to show your current location.");
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const { latitude, longitude } = loc.coords;
+      const places = await Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []);
+      const p: any = places[0];
+      const parts = p ? [p.name, p.street, p.district, p.city, p.region, p.country].filter(Boolean) : [];
+      const unique = parts.filter((part: string, idx: number) => parts.indexOf(part) === idx);
+      setDeviceLocation({
+        name: unique.join(", ") || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+        latitude,
+        longitude,
+      });
+    } catch {
+      setDeviceLocationError("Unable to detect your current location. Please turn on device location and try again.");
+    } finally {
+      setDetectingDevice(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showCurrentLocation) detectDeviceLocation();
+  }, [showCurrentLocation, detectDeviceLocation]);
 
   useEffect(() => {
     if (section === "location") {
@@ -598,6 +650,26 @@ export default function EditProfileScreen() {
             </TouchableOpacity>
           )}
 
+          {/* Current Location */}
+          {(role === "DESIGNER" || role === "PRINTER") && (
+            <TouchableOpacity
+              onPress={() => { setDeviceLocation(null); setDeviceLocationError(null); setShowCurrentLocation(true); }}
+              style={[styles.specRow, { borderColor: inputBorder }]}
+              activeOpacity={0.75}
+            >
+              <View style={[styles.specIcon, { borderColor: primary }]}>
+                <Ionicons name="navigate-outline" size={18} color={primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.specRowTitle, { color: text }]}>Current Location</Text>
+                <Text numberOfLines={1} style={[styles.specRowSub, { color: textMuted }]}>
+                  {savedLocationLabel || "View where you are right now"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={textMuted} />
+            </TouchableOpacity>
+          )}
+
           {/* Account Management */}
           <Text style={[styles.sectionTitle, { color: text }]}>Account Management</Text>
 
@@ -704,6 +776,79 @@ export default function EditProfileScreen() {
           insets={insets}
         />
       </Modal>
+
+      {(role === "DESIGNER" || role === "PRINTER") && (
+        <Modal transparent={false} visible={showCurrentLocation} animationType="slide" onRequestClose={() => setShowCurrentLocation(false)}>
+          <View style={{ flex: 1, backgroundColor: bg }}>
+            <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 16, flexDirection: "row", alignItems: "center", backgroundColor: surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: border }}>
+              <TouchableOpacity onPress={() => setShowCurrentLocation(false)} style={{ marginRight: 14 }}>
+                <Ionicons name="arrow-back" size={22} color={text} />
+              </TouchableOpacity>
+              <Text style={{ fontSize: 17, fontWeight: "600", color: text }}>Current Location</Text>
+            </View>
+            <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: Math.max(insets.bottom, 16) + 48 }}>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: textMuted, marginBottom: 8 }}>SAVED SHOP LOCATION</Text>
+              <View style={{ borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: border, backgroundColor: surface, marginBottom: 20 }}>
+                {savedLocationCoords ? (
+                  <View style={{ height: 180, width: "100%" }}>
+                    <WebView
+                      source={{ uri: `https://maps.google.com/maps?q=${savedLocationCoords.latitude},${savedLocationCoords.longitude}&z=15&output=embed` }}
+                      style={{ flex: 1 }}
+                      scrollEnabled={false}
+                    />
+                  </View>
+                ) : null}
+                <View style={{ padding: 14, flexDirection: "row", alignItems: "center" }}>
+                  <Ionicons name="storefront-outline" size={18} color={primary} style={{ marginRight: 8 }} />
+                  <Text style={{ flex: 1, fontSize: 13, fontWeight: "600", color: text }}>
+                    {savedLocationLabel || "No shop location saved yet."}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={{ fontSize: 13, fontWeight: "700", color: textMuted, marginBottom: 8 }}>WHERE YOU ARE NOW</Text>
+              {detectingDevice ? (
+                <View style={{ padding: 24, alignItems: "center" }}>
+                  <ActivityIndicator color={primary} />
+                  <Text style={{ marginTop: 8, color: textMuted, fontSize: 13 }}>Detecting current location...</Text>
+                </View>
+              ) : deviceLocationError ? (
+                <View style={{ padding: 14, borderRadius: 12, backgroundColor: isDark ? "#2A1515" : "#FFF1F0", borderWidth: 1, borderColor: "#FCA5A5" }}>
+                  <Text style={{ fontSize: 13, color: isDark ? "#FCA5A5" : "#B91C1C", lineHeight: 19 }}>{deviceLocationError}</Text>
+                </View>
+              ) : deviceLocation ? (
+                <View style={{ borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: border, backgroundColor: surface }}>
+                  <View style={{ height: 220, width: "100%" }}>
+                    <WebView
+                      source={{ uri: `https://maps.google.com/maps?q=${deviceLocation.latitude},${deviceLocation.longitude}&z=15&output=embed` }}
+                      style={{ flex: 1 }}
+                      scrollEnabled={false}
+                    />
+                  </View>
+                  <View style={{ padding: 14, flexDirection: "row", alignItems: "center" }}>
+                    <Ionicons name="location" size={18} color={primary} style={{ marginRight: 8 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: "600", color: text }} numberOfLines={3}>{deviceLocation.name}</Text>
+                      <Text style={{ fontSize: 11, color: textMuted, marginTop: 2 }}>
+                        Lat: {deviceLocation.latitude.toFixed(5)}, Lng: {deviceLocation.longitude.toFixed(5)}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+              ) : null}
+
+              <TouchableOpacity
+                onPress={detectDeviceLocation}
+                disabled={detectingDevice}
+                style={{ marginTop: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: primary, backgroundColor: isDark ? "#282249" : "#F3F0FF" }}
+              >
+                <Ionicons name="locate-outline" size={18} color={primary} style={{ marginRight: 8 }} />
+                <Text style={{ fontSize: 13, fontWeight: "600", color: primary }}>Refresh Current Location</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
 
       {/* ── Update Shop Location Modal ───────────────────────────────────── */}
       {(role === "DESIGNER" || role === "PRINTER") && (

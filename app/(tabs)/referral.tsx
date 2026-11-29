@@ -1,10 +1,10 @@
 import { formatNaira } from '@/lib/currency';
-import ApiService from '@/services/apiClient';
+import ApiService, { type BankOption } from '@/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator, Alert, Modal, RefreshControl, ScrollView,
+    ActivityIndicator, Alert, KeyboardAvoidingView, Modal, RefreshControl, ScrollView,
     Share, Text, TextInput, TouchableOpacity, View, useColorScheme,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,6 +42,11 @@ export default function ReferralScreen() {
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
+  const [bankCode, setBankCode] = useState('');
+  const [banks, setBanks] = useState<BankOption[]>([]);
+  const [bankSearch, setBankSearch] = useState('');
+  const [bankPickerOpen, setBankPickerOpen] = useState(false);
+  const [verifying, setVerifying] = useState(false);
 
   const theme = {
     bg: isDark ? '#121212' : '#F7F7FB',
@@ -65,9 +70,8 @@ export default function ReferralScreen() {
 
       const statsPayload = summaryResponse?.responseBody || summaryResponse || {};
       setStats(statsPayload);
-      console.log(codeResponse)
       const codePayload = codeResponse?.responseBody || codeResponse || {};
-      const code = codePayload?.referralCode || '';
+      const code = codePayload?.referralCode || codePayload?.code || (typeof codePayload === 'string' ? codePayload : '');
       setReferralCode(code);
 
       const historyBody = historyResponse?.responseBody || historyResponse || {};
@@ -101,6 +105,36 @@ export default function ReferralScreen() {
     loadData(true);
   }, [loadData]);
 
+  useEffect(() => {
+    if (!showCashSheet || banks.length > 0) return;
+    ApiService.getBanks().then(setBanks).catch(() => setBanks([]));
+  }, [showCashSheet, banks.length]);
+
+  useEffect(() => {
+    if (accountNumber.length !== 10 || !bankCode) return;
+    let cancelled = false;
+    setVerifying(true);
+    ApiService.verifyBankAccount({ accountNumber, bankCode })
+      .then((response: any) => {
+        if (cancelled) return;
+        const resolved =
+          response?.responseBody?.accountName ||
+          response?.data?.responseBody?.accountName ||
+          response?.accountName;
+        if (resolved) setAccountName(String(resolved));
+      })
+      .catch(() => {})
+      .finally(() => !cancelled && setVerifying(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [accountNumber, bankCode]);
+
+  const filteredBanks = useMemo(() => {
+    const q = bankSearch.trim().toLowerCase();
+    return q ? banks.filter((b) => b.name.toLowerCase().includes(q)) : banks;
+  }, [banks, bankSearch]);
+
   const referralLink = useMemo(
     () => referralCode ? 'https://berrystamp.com/auth/register?ref=' + referralCode : 'https://berrystamp.com',
     [referralCode],
@@ -113,12 +147,20 @@ export default function ReferralScreen() {
   };
 
   const handleRedeem = async () => {
+    if (Number(stats?.totalReward || 0) <= 0) {
+      Alert.alert('Nothing to redeem', 'You have no referral earnings to redeem yet.');
+      return;
+    }
+    if (redeemMode === 'CASH' && !bankCode) {
+      Alert.alert('Select bank', 'Please select your bank.');
+      return;
+    }
     setSubmitting(true);
     try {
       const payload =
         redeemMode === 'WALLET'
           ? { mode: 'WALLET' as const }
-          : { mode: 'CASH' as const, bankName, bankCode: '', accountNumber, accountName }; // bankCode is empty string for now unless you have a lookup list
+          : { mode: 'CASH' as const, bankName, bankCode, accountNumber, accountName };
 
       const result = await ApiService.redeemReferralReward(payload);
       
@@ -271,16 +313,56 @@ export default function ReferralScreen() {
 
       {/* Cash sheet modal */}
       <Modal transparent visible={showCashSheet} animationType="slide" onRequestClose={() => setShowCashSheet(false)}>
-        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' }}>
-          <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: insets.bottom + 20 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' }}>
+          <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: Math.max(insets.bottom, 24) + 24 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
               <Text style={{ fontSize: 18, fontWeight: '700', color: theme.text }}>Bank details</Text>
               <TouchableOpacity onPress={() => setShowCashSheet(false)}><Ionicons name="close" size={22} color={theme.subtext} /></TouchableOpacity>
             </View>
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ fontSize: 12, color: theme.subtext, marginBottom: 5 }}>Bank name</Text>
+              <TouchableOpacity
+                onPress={() => setBankPickerOpen((v) => !v)}
+                style={{ backgroundColor: theme.input, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+              >
+                <Text style={{ fontSize: 14, color: bankName ? theme.text : theme.subtext }}>{bankName || 'Select bank'}</Text>
+                <Ionicons name={bankPickerOpen ? 'chevron-up' : 'chevron-down'} size={18} color={theme.subtext} />
+              </TouchableOpacity>
+              {bankPickerOpen ? (
+                <View style={{ marginTop: 6, borderRadius: 12, borderWidth: 1, borderColor: theme.border, maxHeight: 200, overflow: 'hidden' }}>
+                  <TextInput
+                    value={bankSearch}
+                    onChangeText={setBankSearch}
+                    placeholder="Search bank"
+                    placeholderTextColor={theme.subtext}
+                    style={{ paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: theme.text, backgroundColor: theme.input }}
+                  />
+                  <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+                    {filteredBanks.map((b) => (
+                      <TouchableOpacity
+                        key={`${b.code}-${b.name}`}
+                        onPress={() => {
+                          setBankName(b.name);
+                          setBankCode(b.code);
+                          setAccountName('');
+                          setBankPickerOpen(false);
+                          setBankSearch('');
+                        }}
+                        style={{ paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: theme.border }}
+                      >
+                        <Text style={{ fontSize: 14, color: theme.text, fontWeight: b.code === bankCode ? '700' : '400' }}>{b.name}</Text>
+                      </TouchableOpacity>
+                    ))}
+                    {filteredBanks.length === 0 ? (
+                      <Text style={{ padding: 14, color: theme.subtext, fontSize: 13 }}>No banks found.</Text>
+                    ) : null}
+                  </ScrollView>
+                </View>
+              ) : null}
+            </View>
             {[
-              { label: 'Bank name', value: bankName, setter: setBankName, keyboard: 'default' as const },
-              { label: 'Account number', value: accountNumber, setter: setAccountNumber, keyboard: 'number-pad' as const, maxLength: 10 },
-              { label: 'Account name', value: accountName, setter: setAccountName, keyboard: 'default' as const },
+              { label: 'Account number', value: accountNumber, setter: (v: string) => { setAccountNumber(v); if (v.length < 10) setAccountName(''); }, keyboard: 'number-pad' as const, maxLength: 10 },
+              { label: verifying ? 'Account name (verifying...)' : 'Account name', value: accountName, setter: setAccountName, keyboard: 'default' as const },
             ].map((field) => (
               <View key={field.label} style={{ marginBottom: 12 }}>
                 <Text style={{ fontSize: 12, color: theme.subtext, marginBottom: 5 }}>{field.label}</Text>
@@ -305,7 +387,7 @@ export default function ReferralScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Success modal */}
