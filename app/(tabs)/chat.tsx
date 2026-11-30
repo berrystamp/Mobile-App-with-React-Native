@@ -453,6 +453,10 @@ export default function ChatScreen() {
   const [paystackUrl, setPaystackUrl] = useState("");
   const [paystackOrderId, setPaystackOrderId] = useState<string | number | null>(null);
   const [initializingPayment, setInitializingPayment] = useState(false);
+  const [showPaymentMethodModal, setShowPaymentMethodModal] = useState(false);
+  const [sponsoredPaymentLink, setSponsoredPaymentLink] = useState<string | null>(null);
+  const [generatingSponsored, setGeneratingSponsored] = useState(false);
+  const [copiedSponsoredLink, setCopiedSponsoredLink] = useState(false);
 
   const [orderTitle, setOrderTitle] = useState("");
   const [orderDescription, setOrderDescription] = useState("");
@@ -1942,15 +1946,191 @@ export default function ChatScreen() {
 
             {selectedOrderDetail && isCustomer && isReviewStatus(selectedOrderDetail.orderStatus) && (
               <View className="mt-4 flex-row gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <TouchableOpacity className="flex-1 items-center rounded-full border border-[#4A3298] py-3" disabled={updatingOrderId === String(selectedOrderDetail.id)} onPress={() => handleRejectOffer(selectedOrderDetail)}>
-                  <Text className="text-[14px] font-semibold text-[#4A3298]">Reject Order</Text>
+                <TouchableOpacity className="flex-1 items-center rounded-full border border-[#3E2F8A] py-3" disabled={updatingOrderId === String(selectedOrderDetail.id)} onPress={() => handleRejectOffer(selectedOrderDetail)}>
+                  <Text className="text-[14px] font-semibold text-[#3E2F8A] dark:text-[#A993FF]">Reject Order</Text>
                 </TouchableOpacity>
-                <TouchableOpacity className={`flex-1 items-center rounded-full py-3 ${updatingOrderId === String(selectedOrderDetail.id) ? "bg-slate-400" : "bg-[#4A3298]"}`} disabled={updatingOrderId === String(selectedOrderDetail.id)} onPress={() => handlePayForOrder(selectedOrderDetail)}>
+                <TouchableOpacity
+                  className={`flex-1 items-center rounded-full py-3 ${updatingOrderId === String(selectedOrderDetail.id) ? "bg-slate-400" : "bg-[#3E2F8A]"}`}
+                  disabled={updatingOrderId === String(selectedOrderDetail.id)}
+                  onPress={() => {
+                    setShowOrderDetails(false);
+                    setShowPaymentMethodModal(true);
+                  }}
+                >
                   {updatingOrderId === String(selectedOrderDetail.id) ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text className="text-[14px] font-semibold text-white">Pay for Order</Text>}
                 </TouchableOpacity>
               </View>
             )}
       </BottomSheetModal>
+
+      {/* Payment Method Modal (Pay by yourself vs Sponsored payment) */}
+      <BottomSheetModal visible={showPaymentMethodModal} onClose={() => setShowPaymentMethodModal(false)}>
+        <View className="mb-2 flex-row items-center justify-between">
+          <Text className="text-[18px] font-bold text-slate-900 dark:text-slate-100">
+            Payment method
+          </Text>
+          <TouchableOpacity onPress={() => setShowPaymentMethodModal(false)}>
+            <Ionicons name="close" size={22} color={themeIconColor} />
+          </TouchableOpacity>
+        </View>
+        <Text className="mb-5 text-[13px] text-slate-500 dark:text-slate-400">
+          Choose how you would like to complete payment for this order.
+        </Text>
+
+        <TouchableOpacity
+          disabled={generatingSponsored || !selectedOrderDetail}
+          onPress={() => {
+            setShowPaymentMethodModal(false);
+            if (selectedOrderDetail) {
+              void handlePayForOrder(selectedOrderDetail);
+            }
+          }}
+          className="mb-3 flex-row items-center rounded-2xl border border-[#3E2F8A]/30 bg-[#F7F5FC] p-4 dark:border-[#5E4CBA] dark:bg-slate-800"
+        >
+          <View className="mr-3.5 h-11 w-11 items-center justify-center rounded-full bg-[#3E2F8A]">
+            <Ionicons name="card-outline" size={20} color="#FFFFFF" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-[15px] font-bold text-slate-900 dark:text-white">
+              Pay by yourself
+            </Text>
+            <Text className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400">
+              Pay directly with card, bank transfer, or USSD
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#3E2F8A" />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          disabled={generatingSponsored || !selectedOrderDetail}
+          onPress={async () => {
+            if (!selectedOrderDetail?.id) return;
+            try {
+              setGeneratingSponsored(true);
+              const res = await ApiService.initiateSponsoredPayment(Number(selectedOrderDetail.id));
+              const ref =
+                res?.responseBody?.sponsoredPaymentRef ||
+                res?.sponsoredPaymentRef ||
+                res?.responseBody?.reference ||
+                res?.reference;
+              if (!ref) {
+                throw new Error("Could not generate sponsored payment link.");
+              }
+              setShowPaymentMethodModal(false);
+              setCopiedSponsoredLink(false);
+              setSponsoredPaymentLink(`https://berrystamp.com/sponsored-payment/${ref}`);
+            } catch (err: any) {
+              showAlert({
+                type: "error",
+                title: "Sponsored Payment Failed",
+                message:
+                  err?.response?.data?.responseMessage ||
+                  err?.message ||
+                  "Unable to create sponsored payment link.",
+              });
+            } finally {
+              setGeneratingSponsored(false);
+            }
+          }}
+          className="flex-row items-center rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800"
+        >
+          <View className="mr-3.5 h-11 w-11 items-center justify-center rounded-full bg-[#EDE9FE] dark:bg-[#2F2552]">
+            {generatingSponsored ? (
+              <ActivityIndicator size="small" color="#3E2F8A" />
+            ) : (
+              <Ionicons name="share-social-outline" size={20} color="#3E2F8A" />
+            )}
+          </View>
+          <View className="flex-1">
+            <Text className="text-[15px] font-bold text-slate-900 dark:text-white">
+              Sponsored payment
+            </Text>
+            <Text className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400">
+              Generate a shareable link so someone else can pay for you
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#64748B" />
+        </TouchableOpacity>
+      </BottomSheetModal>
+
+      {/* Sponsored Payment Link Generated Modal */}
+      <Modal
+        transparent
+        statusBarTranslucent
+        visible={Boolean(sponsoredPaymentLink)}
+        animationType="fade"
+        onRequestClose={() => setSponsoredPaymentLink(null)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/55 px-6">
+          <View className="w-full rounded-3xl bg-white p-6 dark:bg-slate-900">
+            <View className="mb-3 flex-row items-center justify-between">
+              <Text className="text-[18px] font-bold text-slate-900 dark:text-white">
+                Payment link generated
+              </Text>
+              <TouchableOpacity onPress={() => setSponsoredPaymentLink(null)}>
+                <Ionicons name="close" size={22} color={themeIconColor} />
+              </TouchableOpacity>
+            </View>
+
+            <View className="mb-4 flex-row items-center rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-900/50 dark:bg-amber-950/40">
+              <Ionicons name="time-outline" size={16} color="#D97706" />
+              <Text className="ml-2 flex-1 text-[12px] font-medium text-amber-800 dark:text-amber-200">
+                This sponsored payment link expires in 1 hour.
+              </Text>
+            </View>
+
+            <View className="mb-5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
+              <Text selectable className="text-[12px] font-medium text-[#3E2F8A] dark:text-[#C5B8FF]">
+                {sponsoredPaymentLink}
+              </Text>
+            </View>
+
+            <View className="flex-row gap-3">
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!sponsoredPaymentLink) return;
+                  try {
+                    const Clip = require("expo-clipboard");
+                    if (Clip?.setStringAsync) {
+                      await Clip.setStringAsync(sponsoredPaymentLink);
+                    }
+                  } catch {
+                    // Fallback to Share if clipboard module unavailable
+                  }
+                  setCopiedSponsoredLink(true);
+                }}
+                className="flex-1 flex-row items-center justify-center rounded-full border border-[#3E2F8A] py-3"
+              >
+                <Ionicons name={copiedSponsoredLink ? "checkmark" : "copy-outline"} size={16} color="#3E2F8A" />
+                <Text className="ml-1.5 text-[14px] font-semibold text-[#3E2F8A]">
+                  {copiedSponsoredLink ? "Copied" : "Copy link"}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={async () => {
+                  if (!sponsoredPaymentLink) return;
+                  try {
+                    const { Share } = require("react-native") as typeof import("react-native");
+                    await Share.share({
+                      message: `Please help me complete my Berrystamp order payment: ${sponsoredPaymentLink}`,
+                      url: sponsoredPaymentLink,
+                    });
+                  } catch {
+                    // Ignore share cancellation
+                  }
+                }}
+                className="flex-1 flex-row items-center justify-center rounded-full bg-[#3E2F8A] py-3"
+              >
+                <Ionicons name="share-outline" size={16} color="#FFFFFF" />
+                <Text className="ml-1.5 text-[14px] font-semibold text-white">
+                  Share link
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Paystack Payment Modal */}
       <Modal visible={showPaystackWebView} animationType="slide" onRequestClose={() => setShowPaystackWebView(false)}>

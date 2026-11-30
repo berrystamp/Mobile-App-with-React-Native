@@ -22,6 +22,7 @@ import { savePrintPreferences } from "@/lib/printPreferences";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface PrintPreferencesResult {
+  estimatedAmount?: string;
   dateOfDelivery: string;
   deliveryAddress: GeocodedAddress;
   hasOwnItem: boolean;
@@ -35,6 +36,7 @@ interface Props {
 }
 
 type PrefErrors = {
+  estimatedAmount?: string;
   deliveryDate?: string;
   deliveryAddress?: string;
   hasOwnItem?: string;
@@ -235,6 +237,7 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
   const { height: screenHeight } = useWindowDimensions();
 
   // Form state
+  const [estimatedAmount, setEstimatedAmount] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
   const [deliveryLocation, setDeliveryLocation] = useState<GeocodedAddress | null>(null);
   const [pickupLocation, setPickupLocation] = useState<GeocodedAddress | null>(null);
@@ -289,6 +292,7 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
 
   useEffect(() => {
     if (visible) {
+      setEstimatedAmount("");
       setDeliveryDate("");
       setDeliveryLocation(null);
       setPickupLocation(null);
@@ -318,7 +322,13 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
 
   const validate = (): boolean => {
     const next: PrefErrors = {};
-    if (!deliveryDate.trim()) next.deliveryDate = "Delivery date is required";
+    if (estimatedAmount.trim()) {
+      const parsed = Number(estimatedAmount.replace(/,/g, ""));
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        next.estimatedAmount = "Enter a valid budget amount";
+      }
+    }
+    if (!deliveryDate.trim()) next.deliveryDate = "Preferred delivery date is required";
     if (!deliveryLocation) next.deliveryAddress = "Please select an address from the suggestions";
     if (hasOwnItem === null) next.hasOwnItem = "Please select an option";
     if (hasOwnItem === true && !pickupLocation) next.pickupAddress = "Please select a pickup address from the suggestions";
@@ -330,8 +340,10 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
   const handleContinue = async () => {
     if (!validate()) return;
 
+    const normalizedAmount = estimatedAmount.replace(/,/g, "").trim();
+
     await savePrintPreferences({
-      estimatedAmount: "",
+      estimatedAmount: normalizedAmount,
       deliveryDate,
       deliveryAddress: deliveryLocation!.name,
       pickupAddress: pickupLocation?.name ?? "",
@@ -339,6 +351,7 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
     });
 
     onContinue({
+      estimatedAmount: normalizedAmount || undefined,
       dateOfDelivery: deliveryDate,
       deliveryAddress: deliveryLocation!,
       hasOwnItem: hasOwnItem ?? false,
@@ -370,10 +383,38 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
               className="w-full"
               keyboardShouldPersistTaps="handled"
             >
-              <Field label="Delivery Date">
+              <Field label="Estimated Amount(₦)">
                 <View
                   style={{
-                    borderColor: errors.deliveryDate ? "#EB5757" : isDark ? "#5E4CBA" : "#3B2D85",
+                    borderColor: errors.estimatedAmount ? "#EB5757" : isDark ? "#5E4CBA" : "#3E2F8A",
+                    borderWidth: 1,
+                  }}
+                  className="flex-row items-center rounded-xl px-4 py-3"
+                >
+                  <Text className="mr-2 text-sm font-semibold text-[#828282] dark:text-gray-300">₦</Text>
+                  <TextInput
+                    value={estimatedAmount}
+                    onChangeText={(text) => {
+                      setEstimatedAmount(text.replace(/[^0-9.]/g, ""));
+                      if (errors.estimatedAmount) {
+                        setErrors((e) => ({ ...e, estimatedAmount: undefined }));
+                      }
+                    }}
+                    placeholder="Enter preferred budget (optional)"
+                    placeholderTextColor={isDark ? "#666" : "#BDBDBD"}
+                    keyboardType="numeric"
+                    className="flex-1 text-sm text-[#333] dark:text-white"
+                  />
+                </View>
+                {!!errors.estimatedAmount && (
+                  <Text className="mt-1 text-xs font-medium text-[#EB5757]">{errors.estimatedAmount}</Text>
+                )}
+              </Field>
+
+              <Field label="Preferred delivery date">
+                <View
+                  style={{
+                    borderColor: errors.deliveryDate ? "#EB5757" : isDark ? "#5E4CBA" : "#3E2F8A",
                     borderWidth: 1,
                   }}
                   className="flex-row items-center justify-between rounded-xl px-4 py-3.5"
@@ -431,7 +472,7 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
                 }}
               />
               <ChoiceRow
-                label="No, get item from the printer's inventory with delivery service"
+                label="No, Get Item from the printer's inventory with delivery service"
                 selected={hasOwnItem === false}
                 onPress={() => {
                   setHasOwnItem(false);
@@ -469,7 +510,7 @@ export default function PrintPreferencesModal({ visible, onClose, onContinue }: 
 
               <TouchableOpacity
                 onPress={handleContinue}
-                className="mb-8 mt-2 items-center justify-center rounded-full bg-[#3B2D85] py-4"
+                className="mb-8 mt-2 items-center justify-center rounded-full bg-[#3E2F8A] py-4"
               >
                 <Text className="text-base font-bold text-white">Continue</Text>
               </TouchableOpacity>

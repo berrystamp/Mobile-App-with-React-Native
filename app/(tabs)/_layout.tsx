@@ -33,7 +33,7 @@ const HIDE_NAV_ROUTES = [
   '/OnDemandDesignersScreen', '/DesignerMessageScreen',
   '/OrderDetailsScreen', '/PaymentMethodScreen', '/PaymentMethodSelectScreen', '/CardPaymentScreen',
   '/notification', '/payments', '/edit-profile', '/track-order',
-  '/faq', '/referral', '/referral-how-it-works', '/manage-order',
+  '/faq', '/referral', '/referral-how-it-works',
   '/update-interest', '/switch-account', '/upload-design', '/create-collection',
   '/products', '/settings', '/suggestion',
 ];

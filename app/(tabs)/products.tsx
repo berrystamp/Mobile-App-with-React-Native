@@ -260,6 +260,9 @@ function ShareSheet({
 
 // ─── Product Detail Component ─────────────────────────────────────────────────
 
+const InstantCheckoutModal = require('@/components/InstantCheckoutModal').default as typeof import('@/components/InstantCheckoutModal').default;
+const { isInfluencerDesign: checkInfluencerDesign } = require('@/lib/designs') as typeof import('@/lib/designs');
+
 function ProductDetailScreen({
   design,
   onClose,
@@ -286,6 +289,7 @@ function ProductDetailScreen({
   const [showShare, setShowShare] = useState(false);
   const [relatedDesigns, setRelatedDesigns] = useState<Design[]>([]);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showInstantModal, setShowInstantModal] = useState(false);
   const [pendingPrintCartItems, setPendingPrintCartItems] = useState<any[]>([]);
 
   const gallery = useMemo(() => {
@@ -302,6 +306,12 @@ function ProductDetailScreen({
   const mockSizes = useMemo(() => getMockSizes(selectedMock), [selectedMock]);
   const artistName = (design as any).shopName || (design as any).brandName || design.designerName || `${design.profile.firstName} ${design.profile.lastName}`.trim() || design.profile.username || 'Berrystamp Studio';
   const lowestPrice = useMemo(() => getLowestPrice(design), [design]);
+  const isInfluencer = useMemo(() => checkInfluencerDesign(design), [design]);
+  const hasFixedPrinterPrice = Boolean(design.printerId && selectedMock?.fixedPrice != null);
+  const displayUnitPrice = useMemo(
+    () => Number(selectedMock?.price || lowestPrice || design.amount || 0),
+    [selectedMock?.price, lowestPrice, design.amount],
+  );
 
   useEffect(() => {
     const urls = [
@@ -333,6 +343,10 @@ function ProductDetailScreen({
       showAlert({ type: 'warning', title: 'Selection Required', message: 'Please select a specific style to continue.' });
       return;
     }
+    if (printNow && isInfluencer) {
+      setShowInstantModal(true);
+      return;
+    }
     try {
       setAddingToCart(true);
       await ApiService.addOrUpdateCartItem(design.id, selectedMock.id, {
@@ -343,11 +357,12 @@ function ProductDetailScreen({
       if (printNow) {
         setPendingPrintCartItems([{
           id: String(design.id), designId: Number(design.id), mockId: Number(selectedMock.id),
-          name: design.title, imageUrl: selectedMock?.imagePath || design.imagePath || '', price: selectedMock?.price || design.amount || 0,
+          name: design.title, imageUrl: selectedMock?.imagePath || design.imagePath || '', price: displayUnitPrice,
           quantity, colour: selectedColour || '', size: selectedSize || '', variantText: [selectedColour, selectedSize].filter(Boolean).join(' / '),
           designerName: artistName,
           printerId: design.printerId,
           printerName: design.printerName,
+          fixedPrice: selectedMock?.fixedPrice,
         }]);
         setShowPrintModal(true);
         return;
@@ -364,7 +379,7 @@ function ProductDetailScreen({
 
   const handlePrintPreferencesContinue = async (result: PrintPreferencesResult) => {
     setShowPrintModal(false);
-    const isLocked = Boolean(design.locked || design.printerId || design.openForCustomization === false);
+    const isLocked = Boolean(design.locked || design.printerId);
     if (isLocked) {
       if (!design.printerId) {
         showAlert({
@@ -377,6 +392,7 @@ function ProductDetailScreen({
       if (pendingPrintCartItems.length > 0) {
         try {
           setAddingToCart(true);
+          const customBudget = result.estimatedAmount ? Number(result.estimatedAmount) : null;
           const payload = pendingPrintCartItems.map((item) => ({
             designId: Number(item.designId),
             colour: item.colour || '',
@@ -385,7 +401,9 @@ function ProductDetailScreen({
             mockItemId: Number(item.mockId),
             customDesign: false,
             sourceOfItem: result.hasOwnItem ? 'From Customer' : 'From Printer',
-            estimatedAmount: Number(item.price || 0) * (Number(item.quantity) || 1),
+            estimatedAmount: customBudget != null && Number.isFinite(customBudget)
+              ? customBudget
+              : Number(item.price || 0) * (Number(item.quantity) || 1),
             dateOfDelivery: result.dateOfDelivery || '',
             deliveryAddress: {
               name: result.deliveryAddress.name,
@@ -394,6 +412,17 @@ function ProductDetailScreen({
               longitude: result.deliveryAddress.longitude,
               country: 'Nigeria',
             },
+            ...(result.hasOwnItem && result.pickupAddress
+              ? {
+                  pickupAddress: {
+                    name: result.pickupAddress.name,
+                    address: result.pickupAddress.name,
+                    latitude: result.pickupAddress.latitude,
+                    longitude: result.pickupAddress.longitude,
+                    country: 'Nigeria',
+                  },
+                }
+              : {}),
             printerId: Number(design.printerId),
           }));
           const res = await ApiService.createPrintOrders(payload);
@@ -429,8 +458,12 @@ function ProductDetailScreen({
     router.push({
       pathname: '/(tabs)/select-printer',
       params: {
-        cartItems: JSON.stringify(pendingPrintCartItems), dateOfDelivery: result.dateOfDelivery, deliveryAddress: JSON.stringify(result.deliveryAddress),
-        hasOwnItem: String(result.hasOwnItem), ...(result.pickupAddress ? { pickupAddress: JSON.stringify(result.pickupAddress) } : {}),
+        cartItems: JSON.stringify(pendingPrintCartItems),
+        dateOfDelivery: result.dateOfDelivery,
+        deliveryAddress: JSON.stringify(result.deliveryAddress),
+        hasOwnItem: String(result.hasOwnItem),
+        ...(result.estimatedAmount ? { estimatedAmount: result.estimatedAmount } : {}),
+        ...(result.pickupAddress ? { pickupAddress: JSON.stringify(result.pickupAddress) } : {}),
       },
     });
   };
@@ -534,10 +567,26 @@ function ProductDetailScreen({
               </View>
             </View>
 
-            <Text className="text-[24px] font-extrabold text-[#3E2F8A] dark:text-[#A993FF]">
-              {formatNaira(selectedMock?.price || lowestPrice)}
-            </Text>
+            <View className="items-end">
+              <Text className="text-[24px] font-extrabold text-[#3E2F8A] dark:text-[#A993FF]">
+                {formatNaira(displayUnitPrice)}
+              </Text>
+              {(hasFixedPrinterPrice || isInfluencer) && (
+                <Text className="mt-0.5 text-[11px] font-medium text-[#6B7280] dark:text-gray-400">
+                  includes printing &amp; delivery
+                </Text>
+              )}
+            </View>
           </View>
+
+          {!!design.printerId && (
+            <View className="mb-3 flex-row items-center rounded-xl border border-[#E9D5FF] bg-[#FBF5FF] px-3 py-2 dark:border-[#4B397A] dark:bg-[#241B3D]">
+              <Ionicons name="lock-closed" size={14} color="#3E2F8A" />
+              <Text className="ml-2 flex-1 text-xs font-semibold text-[#3E2F8A] dark:text-[#C5B8FF]">
+                This design can only be printed by {design.printerName || 'Assigned Printer'}
+              </Text>
+            </View>
+          )}
 
           {(design.locked ||
             design.printerId ||
@@ -652,10 +701,12 @@ function ProductDetailScreen({
             </View>
 
             {/* Actions Grid */}
-            <TouchableOpacity onPress={handleRequestCustomization} className="mb-4 flex-row items-center justify-center rounded-2xl border-2 border-[#E5E5EA] py-4 dark:border-[#2C2C2E]">
-              <Ionicons name="color-wand-outline" size={20} className="mr-2 text-[#1C1C1E] dark:text-white" />
-              <Text className="text-[16px] font-bold text-[#1C1C1E] dark:text-white">Request Custom Order</Text>
-            </TouchableOpacity>
+            {design.openForCustomization !== false && !isInfluencer && (
+              <TouchableOpacity onPress={handleRequestCustomization} className="mb-4 flex-row items-center justify-center rounded-2xl border-2 border-[#E5E5EA] py-4 dark:border-[#2C2C2E]">
+                <Ionicons name="color-wand-outline" size={20} className="mr-2 text-[#1C1C1E] dark:text-white" />
+                <Text className="text-[16px] font-bold text-[#1C1C1E] dark:text-white">Request Custom Order</Text>
+              </TouchableOpacity>
+            )}
 
             <View className="mb-10 flex-row gap-4">
               <TouchableOpacity onPress={() => handleAddToCart(false)} disabled={addingToCart} className="flex-1 h-14 items-center justify-center rounded-2xl border-2 border-[#3E2F8A] bg-transparent">
@@ -665,6 +716,34 @@ function ProductDetailScreen({
                 <Text className="text-[16px] font-bold text-white">Print Now</Text>
               </TouchableOpacity>
             </View>
+
+            <InstantCheckoutModal
+              visible={showInstantModal}
+              items={
+                selectedMock
+                  ? [
+                      {
+                        designId: Number(design.id),
+                        mockItemId: Number(selectedMock.id),
+                        title: design.title,
+                        imageUrl: selectedMock.imagePath || design.imagePath,
+                        colour: selectedColour || undefined,
+                        size: selectedSize || undefined,
+                        quantity,
+                        unitPrice: displayUnitPrice,
+                        printerId: design.printerId,
+                        fixedPrice: selectedMock.fixedPrice ?? null,
+                      },
+                    ]
+                  : []
+              }
+              onClose={() => setShowInstantModal(false)}
+              onSuccess={() => {
+                setShowInstantModal(false);
+                onClose();
+                router.push('/(tabs)/manage-order');
+              }}
+            />
 
             {/* More Items from Same Designer */}
             {relatedDesigns.length > 0 && (

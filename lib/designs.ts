@@ -139,6 +139,8 @@ function toAbsoluteUrl(value?: string | null) {
   return `${API_BASE_URL}/${value.replace(/^\/+/, "")}`;
 }
 
+export const resolveImageUri = toAbsoluteUrl;
+
 function splitDisplayName(displayName?: string) {
   const safeName = (displayName || "").trim();
 
@@ -192,9 +194,7 @@ export function isInfluencerDesign(input: any): boolean {
         input.influencer ||
         input.fixedPricing ||
         input.directCheckout ||
-        input.assignedPrinterOnly ||
-        input.instantPurchase ||
-        (typeof input.autographMessage === "string" && input.autographMessage.trim().length > 0),
+        input.instantPurchase,
     )
   ) {
     return true;

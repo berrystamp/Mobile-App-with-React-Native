@@ -7,6 +7,10 @@ import type {
 
 const STATUS_MAP: Record<string, ManageOrderStatus> = {
   ACTIVE: 'Active',
+  REVIEW: 'Active',
+  AWAITING_CONFIRMATION: 'Active',
+  PICKUP_REQUESTED: 'Active',
+  DELIVER_REQUESTED: 'Active',
   PENDING: 'Active',
   PROCESSING: 'Active',
   IN_PROGRESS: 'Active',
@@ -121,10 +125,18 @@ export const normalizeManageOrder = (input: any, index = 0): ManageOrderItem => 
           : ''),
   ).toUpperCase() || undefined;
 
+  const normalizedRawStatus = String(orderStatus || 'ACTIVE').trim().replace(/[\s-]+/g, '_').toUpperCase();
+  const normalizedTitle =
+    rawOrderType === 'DESIGN'
+      ? 'DESIGN CUSTOMIZATION'
+      : rawOrderType === 'PRINT'
+        ? 'PRINT REQUEST'
+        : title;
+
   return {
     id: String(item.id || orderNumber || index + 1),
     code: String(orderNumber || item.id || `ORDER-${index + 1}`).toUpperCase(),
-    title,
+    title: item.title || normalizedTitle,
     shopName: providerName || designerName,
     orderType: rawOrderType || undefined,
     providerId: provider.id ? Number(provider.id) : undefined,
@@ -134,6 +146,9 @@ export const normalizeManageOrder = (input: any, index = 0): ManageOrderItem => 
     customerName: customer.name || customer.userName || item.customerName,
     amount: Number(item.totalAmount ?? item.orderAmount ?? item.amountPaid ?? item.amount ?? item.price ?? item.total ?? item.grandTotal ?? 0),
     status: normalizeManageOrderStatus(orderStatus),
+    rawStatus: normalizedRawStatus,
+    paid: Boolean(item.paid),
+    influencerMerch: Boolean(item.influencerMerch),
     description: item.description || request.description || customRequest.purpose || item.note || item.summary || 'No order description available.',
     designer: designerName,
     updatedAt: toDisplayDate(item.updatedAt || item.lastModifiedDate || item.modifiedAt || item.deliveryDate),
@@ -266,6 +281,55 @@ export const normalizeInfluencerMerchOrder = (item: any): InfluencerMerchOrderIt
 export const normalizeInfluencerMerchOrderListResponse = (
   input: any
 ): InfluencerMerchOrderItem[] => toContentList(input).map(normalizeInfluencerMerchOrder);
+
+export const normalizePrinterGroupedOrdersToManageItems = (
+  groupedInput: any,
+): { groupedDesignItems: ManageOrderItem[]; groupedOrderIds: Set<string> } => {
+  const groups = toContentList(groupedInput);
+  const groupedOrderIds = new Set<string>();
+  const groupedDesignItems: ManageOrderItem[] = groups.map((group: any, idx: number) => {
+    const orders = Array.isArray(group?.orders) ? group.orders : [];
+    orders.forEach((o: any) => {
+      if (o?.orderId != null) groupedOrderIds.add(String(o.orderId));
+      if (o?.id != null) groupedOrderIds.add(String(o.id));
+    });
+    const firstOrder = orders[0];
+    const statuses: string[] = orders.map((o: any) => String(o?.status || o?.orderStatus || 'ACTIVE').toUpperCase());
+    const aggregateRawStatus =
+      statuses.length === 0
+        ? 'ACTIVE'
+        : statuses.every((s) => s === 'COMPLETED')
+          ? 'COMPLETED'
+          : statuses.every((s) => s === 'CANCELLED')
+            ? 'CANCELLED'
+            : 'ACTIVE';
+    const designId = Number(group?.designId ?? group?.id ?? idx + 1);
+    return {
+      id: `grouped-${designId}`,
+      code: `GRP-${designId}`,
+      title: group?.designName || group?.name || 'Influencer Design',
+      shopName: group?.designer?.name || group?.influencerName || 'Berrystamp Designer',
+      amount: Number(firstOrder?.amount ?? group?.amount ?? 0),
+      status: normalizeManageOrderStatus(aggregateRawStatus),
+      rawStatus: aggregateRawStatus,
+      paid: true,
+      influencerMerch: true,
+      isGroupedDesign: true,
+      groupedDesignId: designId,
+      orderCount: Number(group?.orderCount ?? orders.length ?? 0),
+      description: group?.description || 'Grouped design orders',
+      designer: group?.designer?.name || 'Berrystamp Designer',
+      orderType: 'PRINT',
+      updatedAt: toDisplayDate(firstOrder?.dateInitiated),
+      createdAt: toDisplayDate(firstOrder?.dateInitiated),
+      dueOn: toDisplayDate(firstOrder?.dueDate),
+      purpose: 'Influencer Merch',
+      itemsToPrint: [group?.designName || 'Influencer Merch'],
+      uploadedDesigns: group?.coverImage ? [group.coverImage] : [],
+    };
+  });
+  return { groupedDesignItems, groupedOrderIds };
+};
 
 export const normalizeInfluencerMerchOrderDetails = (
   input: any

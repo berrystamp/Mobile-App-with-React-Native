@@ -1,9 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,206 +11,357 @@ import {
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 
-import { useAppAlert } from '@/components/common/AppAlert';
-import { formatNaira } from '@/lib/currency';
-import { normalizeInfluencerMerchOrderListResponse } from '@/lib/orders';
 import ApiService from '@/services/apiClient';
-import type { InfluencerMerchOrderItem, InstantOrderStatus } from '@/types';
+import { formatNaira } from '@/lib/currency';
+import { resolveImageUri } from '@/lib/designs';
 
-const STATUS_COLOR: Record<InstantOrderStatus, string> = {
-  ACTIVE: '#4D44B5',
-  COMPLETED: '#22B573',
-  CANCELLED: '#FF5B5B',
-};
-const STATUS_BG: Record<InstantOrderStatus, string> = {
-  ACTIVE: '#EEF0FF',
-  COMPLETED: '#E8F8EF',
-  CANCELLED: '#FFF0F0',
-};
-const STATUS_LABEL: Record<InstantOrderStatus, string> = {
-  ACTIVE: 'Active',
-  COMPLETED: 'Completed',
-  CANCELLED: 'Cancelled',
-};
+interface GroupedBatchOrder {
+  id: number;
+  title: string;
+  customerName: string;
+  customerAvatar?: string;
+  status: string;
+  paid: boolean;
+  amount: number;
+  quantity: number;
+  colour?: string;
+  size?: string;
+  dueDate?: string;
+}
 
-// Drill-down from the grouped Manage Orders screen: every customer's
-// instant-checkout order for one specific Influencer Merch design.
-export default function InfluencerMerchDesignOrdersScreen() {
+export default function GroupedDesignOrdersScreen() {
+  const router = useRouter();
   const isDark = useColorScheme() === 'dark';
-  const { designId } = useLocalSearchParams<{ designId: string }>();
-  const [search, setSearch] = useState('');
-  const [orders, setOrders] = useState<InfluencerMerchOrderItem[]>([]);
+  const { designId, designTitle } = useLocalSearchParams<{
+    designId?: string;
+    designTitle?: string;
+  }>();
+
+  const [orders, setOrders] = useState<GroupedBatchOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const { show: showAlert, element: alertElement } = useAppAlert();
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const theme = {
-    background: isDark ? '#121212' : '#F7F6FC',
-    card: isDark ? '#1A1A1A' : '#FFFFFF',
-    border: isDark ? '#2E2E2E' : '#E6E3EC',
-    text: isDark ? '#FFFFFF' : '#2E2C35',
-    subtext: isDark ? '#A4A0AE' : '#8D8A95',
-    muted: isDark ? '#908A9B' : '#B7B4BE',
-    inputBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    shadow: isDark ? '#000' : '#D7D1E6',
-    avatarBg: isDark ? '#2A2A2A' : '#F0EEF9',
-  };
+  const loadGroupedOrders = useCallback(
+    async (isRefresh = false) => {
+      if (!designId) {
+        setLoading(false);
+        return;
+      }
+      try {
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
 
-  const loadOrders = useCallback(async (isRefresh = false) => {
-    if (!designId) return;
-    try {
-      if (!isRefresh) setLoading(true);
-      const response = await ApiService.getInfluencerMerchDesignOrders(designId, { page: 0, size: 50 });
-      setOrders(normalizeInfluencerMerchOrderListResponse(response));
-    } catch (error: any) {
-      showAlert({
-        type: 'error',
-        title: 'Unable to load orders',
-        message: error?.response?.data?.responseMessage || error?.message || 'Please try again.',
-      });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [designId]);
+        let rawList: any[] = [];
+        try {
+          const res = await ApiService.getPrinterGroupedOrders(Number(designId));
+          rawList =
+            res?.responseBody?.content ??
+            res?.responseBody?.orders ??
+            res?.responseBody ??
+            res?.content ??
+            (Array.isArray(res) ? res : []);
+        } catch {
+          const fallbackRes = await ApiService.getInfluencerMerchDesignOrders(designId, { page: 0, size: 50 });
+          const allFallback: any[] =
+            fallbackRes?.responseBody?.content ??
+            fallbackRes?.responseBody ??
+            [];
+          rawList = allFallback;
+        }
 
-  useEffect(() => { loadOrders(); }, [loadOrders]);
+        const mapped: GroupedBatchOrder[] = (Array.isArray(rawList) ? rawList : []).map(
+          (item: any) => {
+            const customer =
+              item?.customerProfile ||
+              item?.customer ||
+              item?.buyer ||
+              item?.orderRequest?.customerProfile ||
+              {};
+            const customerName =
+              `${customer?.firstName || ''} ${customer?.lastName || ''}`.trim() ||
+              customer?.username ||
+              item?.customerName ||
+              'Customer';
+            const printReq =
+              item?.orderRequest?.printOrderRequest ||
+              item?.printOrderRequest ||
+              item?.orderRequest ||
+              {};
+            return {
+              id: Number(item?.id ?? item?.orderId ?? 0),
+              title: String(item?.title || designTitle || printReq?.designTitle || 'Influencer Merch'),
+              customerName,
+              customerAvatar: resolveImageUri(customer?.profilePicturePath || ''),
+              status: String(item?.orderStatus || item?.status || 'ACTIVE').toUpperCase(),
+              paid: Boolean(item?.paid),
+              amount: Number(item?.totalAmount ?? item?.amount ?? 0),
+              quantity: Number(printReq?.quantity ?? item?.quantity ?? 1),
+              colour: printReq?.colour || item?.colour || '',
+              size: printReq?.size || item?.size || '',
+              dueDate: item?.deliveryDate ? String(item.deliveryDate).split('T')[0] : 'TBD',
+            };
+          },
+        );
 
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadOrders(true);
-  }, [loadOrders]);
+        setOrders(mapped.filter((o) => o.id > 0));
+      } catch (err) {
+        console.error('Failed to load grouped orders:', err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [designId, designTitle],
+  );
 
-  const filteredOrders = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return orders;
-    return orders.filter((order) => (order.username + ' ' + order.itemOrdered).toLowerCase().includes(query));
-  }, [orders, search]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadGroupedOrders(false);
+    }, [loadGroupedOrders]),
+  );
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return orders;
+    return orders.filter(
+      (o) =>
+        o.customerName.toLowerCase().includes(q) ||
+        o.title.toLowerCase().includes(q) ||
+        String(o.id).includes(q),
+    );
+  }, [orders, searchQuery]);
+
+  const bg = isDark ? '#121212' : '#F8F8FB';
+  const surface = isDark ? '#1C1C1E' : '#FFFFFF';
+  const border = isDark ? '#2C2C2E' : '#E5E7EB';
+  const textPrimary = isDark ? '#FFFFFF' : '#111827';
+  const textMuted = isDark ? '#9CA3AF' : '#6B7280';
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <View style={styles.screen}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.canGoBack() ? router.back() : router.replace("/influencer-merch-orders")} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>Manage order</Text>
-          <Text style={styles.headerCount}>{filteredOrders.length} order</Text>
-        </View>
-
-        {/* Search */}
-        <View style={[styles.searchWrap, { borderColor: theme.border, backgroundColor: theme.inputBg }]}>
-          <Ionicons name="search-outline" size={18} color={theme.subtext} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search Order"
-            placeholderTextColor={theme.muted}
-            style={[styles.searchInput, { color: theme.text }]}
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={18} color={theme.muted} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        <ScrollView
-          style={{ flex: 1 }}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4D44B5" />}
+    <SafeAreaView style={[styles.safe, { backgroundColor: bg }]} edges={['top']}>
+      <View style={[styles.header, { backgroundColor: surface, borderBottomColor: border }]}>
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(tabs)/manage-order');
+            }
+          }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={[styles.backBtn, { backgroundColor: isDark ? '#2C2C2E' : '#F3F4F6' }]}
         >
-          {loading ? (
-            <ActivityIndicator size="large" color="#4D44B5" style={styles.loader} />
-          ) : filteredOrders.length === 0 ? (
-            <View style={[styles.emptyState, { borderColor: theme.border, backgroundColor: theme.card }]}>
-              <Ionicons name="receipt-outline" size={36} color={theme.subtext} />
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>No orders for this design yet</Text>
-            </View>
-          ) : (
-            filteredOrders.map((order) => (
-              <TouchableOpacity
-                key={order.id}
-                activeOpacity={0.88}
-                onPress={() =>
-                  router.push({
-                    pathname: '/influencer-merch-orders/order/[orderId]' as any,
-                    params: { orderId: String(order.id) },
-                  })
-                }
-                style={[styles.card, { backgroundColor: theme.card, shadowColor: theme.shadow, borderColor: theme.border }]}
-              >
-                <View style={styles.cardTopRow}>
-                  <View style={styles.userRow}>
-                    {order.avatarUrl ? (
-                      <Image source={{ uri: order.avatarUrl }} style={styles.avatar} />
-                    ) : (
-                      <View style={[styles.avatar, { backgroundColor: theme.avatarBg, alignItems: 'center', justifyContent: 'center' }]}>
-                        <Ionicons name="person" size={16} color={theme.muted} />
-                      </View>
-                    )}
-                    <Text style={[styles.username, { color: theme.text }]}>@{order.username}</Text>
-                  </View>
-                  <View style={[styles.statusBadge, { backgroundColor: STATUS_BG[order.status] }]}>
-                    <Text style={[styles.statusText, { color: STATUS_COLOR[order.status] }]}>{STATUS_LABEL[order.status]}</Text>
-                  </View>
-                </View>
-                <Text style={[styles.itemTitle, { color: theme.text }]}>{order.itemOrdered}</Text>
-                <View style={styles.metaGrid}>
-                  <View style={styles.metaCol}>
-                    <Text style={[styles.metaLabel, { color: theme.subtext }]}>Quantity</Text>
-                    <Text style={[styles.metaValue, { color: theme.text }]}>{order.quantity} Item{order.quantity > 1 ? 's' : ''}</Text>
-                  </View>
-                  <View style={styles.metaCol}>
-                    <Text style={[styles.metaLabel, { color: theme.subtext }]}>Amount</Text>
-                    <Text style={[styles.metaValue, { color: theme.text }]}>{formatNaira(order.amount)}</Text>
-                  </View>
-                </View>
-                <View style={styles.metaGrid}>
-                  <View style={styles.metaCol}>
-                    <Text style={[styles.metaLabel, { color: theme.subtext }]}>Date Initiated</Text>
-                    <Text style={[styles.metaValue, { color: theme.text }]}>{order.dateInitiated}</Text>
-                  </View>
-                  <View style={styles.metaCol}>
-                    <Text style={[styles.metaLabel, { color: theme.subtext }]}>Due Date</Text>
-                    <Text style={[styles.metaValue, { color: theme.text }]}>{order.dueDate}</Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))
-          )}
-        </ScrollView>
+          <Ionicons name="arrow-back" size={20} color={textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text numberOfLines={1} style={[styles.headerTitle, { color: textPrimary }]}>
+            {designTitle || 'Grouped Design Orders'}
+          </Text>
+          <Text style={{ fontSize: 12, color: textMuted }}>
+            {orders.length} customer order{orders.length === 1 ? '' : 's'}
+          </Text>
+        </View>
       </View>
-      {alertElement}
+
+      <ScrollView
+        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadGroupedOrders(true)}
+            tintColor="#3E2F8A"
+          />
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.searchWrap, { backgroundColor: surface, borderColor: border }]}>
+          <Ionicons name="search-outline" size={18} color={textMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search customer or order ID..."
+            placeholderTextColor={textMuted}
+            style={[styles.searchInput, { color: textPrimary }]}
+          />
+        </View>
+
+        {loading ? (
+          <ActivityIndicator size="large" color="#3E2F8A" style={{ marginTop: 48 }} />
+        ) : filtered.length === 0 ? (
+          <View style={[styles.emptyState, { backgroundColor: surface, borderColor: border }]}>
+            <Ionicons name="albums-outline" size={42} color={textMuted} />
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>
+              No orders for this design yet
+            </Text>
+          </View>
+        ) : (
+          filtered.map((item) => (
+            <TouchableOpacity
+              key={item.id}
+              activeOpacity={0.85}
+              onPress={() =>
+                router.push({
+                  pathname: '/(tabs)/order/[id]',
+                  params: { id: String(item.id) },
+                })
+              }
+              style={[styles.card, { backgroundColor: surface, borderColor: border }]}
+            >
+              <View style={styles.cardTopRow}>
+                <View style={styles.userRow}>
+                  {item.customerAvatar ? (
+                    <Image
+                      source={{ uri: item.customerAvatar }}
+                      style={styles.avatar}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.avatar,
+                        {
+                          backgroundColor: '#EFEBF9',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#3E2F8A' }}>
+                        {item.customerName.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.username, { color: textPrimary }]}>
+                      {item.customerName}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: textMuted }}>
+                      Order #{item.id}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.statusBadge}>
+                  <Text style={styles.statusText}>{item.status.replace(/_/g, ' ')}</Text>
+                </View>
+              </View>
+
+              <Text style={[styles.itemTitle, { color: textPrimary }]}>{item.title}</Text>
+
+              <View style={styles.metaGrid}>
+                <View style={styles.metaCol}>
+                  <Text style={[styles.metaLabel, { color: textMuted }]}>Quantity</Text>
+                  <Text style={[styles.metaValue, { color: textPrimary }]}>{item.quantity}</Text>
+                </View>
+                <View style={styles.metaCol}>
+                  <Text style={[styles.metaLabel, { color: textMuted }]}>Variant</Text>
+                  <Text style={[styles.metaValue, { color: textPrimary }]}>
+                    {[item.colour, item.size].filter(Boolean).join(' / ') || 'Standard'}
+                  </Text>
+                </View>
+                <View style={styles.metaCol}>
+                  <Text style={[styles.metaLabel, { color: textMuted }]}>Due Date</Text>
+                  <Text style={[styles.metaValue, { color: textPrimary }]}>{item.dueDate}</Text>
+                </View>
+              </View>
+
+              <View
+                style={{
+                  marginTop: 8,
+                  paddingTop: 8,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: border,
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 15, fontWeight: '800', color: '#3E2F8A' }}>
+                  {formatNaira(item.amount)}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: '800',
+                    color: item.paid ? '#047857' : textMuted,
+                  }}
+                >
+                  {item.paid ? 'PAYMENT VERIFIED' : 'NOT PAID YET'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 20, paddingTop: 8 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, minHeight: 44 },
-  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginLeft: -8 },
-  headerTitle: { fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center', marginLeft: -40 },
-  headerCount: { fontSize: 14, fontWeight: '700', color: '#4D44B5' },
-  searchWrap: { flexDirection: 'row', alignItems: 'center', borderRadius: 14, borderWidth: 1, height: 48, paddingHorizontal: 14, marginBottom: 14 },
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: { fontSize: 17, fontWeight: '800' },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    height: 44,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
   searchInput: { flex: 1, fontSize: 14, marginLeft: 8 },
-  scrollContent: { paddingTop: 4, paddingBottom: 40 },
-  loader: { marginTop: 60 },
-  emptyState: { alignItems: 'center', borderRadius: 16, borderWidth: 1, marginTop: 40, padding: 32 },
-  emptyTitle: { fontSize: 16, fontWeight: '600', marginTop: 12, textAlign: 'center' },
-  card: { borderRadius: 16, marginBottom: 12, padding: 14, borderWidth: 1, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
-  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  userRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  avatar: { width: 28, height: 28, borderRadius: 14 },
-  username: { fontSize: 13, fontWeight: '600' },
-  statusBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
-  statusText: { fontSize: 11, fontWeight: '700' },
-  itemTitle: { fontSize: 15, fontWeight: '700', marginBottom: 10 },
-  metaGrid: { flexDirection: 'row', marginBottom: 8 },
+  emptyState: {
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 32,
+    padding: 32,
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '700', marginTop: 12, textAlign: 'center' },
+  card: {
+    borderRadius: 14,
+    marginBottom: 12,
+    padding: 14,
+    borderWidth: 1,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  userRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 },
+  avatar: { width: 32, height: 32, borderRadius: 16 },
+  username: { fontSize: 13, fontWeight: '700' },
+  statusBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    backgroundColor: '#EFF6FF',
+  },
+  statusText: { fontSize: 10, fontWeight: '800', color: '#1D4ED8' },
+  itemTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8 },
+  metaGrid: { flexDirection: 'row' },
   metaCol: { flex: 1 },
   metaLabel: { fontSize: 11, marginBottom: 2 },
-  metaValue: { fontSize: 13, fontWeight: '600' },
+  metaValue: { fontSize: 12, fontWeight: '600' },
 });

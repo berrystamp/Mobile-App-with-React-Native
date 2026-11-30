@@ -242,6 +242,12 @@ export interface ManageOrderItem {
   shopName: string;
   amount: number;
   status: ManageOrderStatus;
+  rawStatus?: string;
+  paid?: boolean;
+  influencerMerch?: boolean;
+  isGroupedDesign?: boolean;
+  groupedDesignId?: number;
+  orderCount?: number;
   description: string;
   designer: string;
   orderType?: string;

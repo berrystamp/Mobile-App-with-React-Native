@@ -252,13 +252,13 @@ export default function CartScreen() {
       await saveCartItems(formattedItems);
       setCartItems(formattedItems);
 
-      // Auto-select tab that has items if the current tab is empty
+      // Match berrystamp.com tab priority: Open Printing first, then Locked Printing
       const hasLocked = formattedItems.some((i) => Boolean(i.isLocked || i.printerId));
       const hasOpen = formattedItems.some((i) => !i.isLocked && !i.printerId);
-      if (hasLocked) {
-        setCartTab("designated");
-      } else if (hasOpen) {
+      if (hasOpen) {
         setCartTab("select");
+      } else if (hasLocked) {
+        setCartTab("designated");
       }
 
       const recentResponse = await ApiService.getRecentDesigns(4);
@@ -370,6 +370,32 @@ export default function CartScreen() {
     }
   };
 
+  const allVisibleSelected =
+    visibleCartItems.length > 0 && visibleCartItems.every((item) => item.checked);
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = new Set(visibleCartItems.map((i) => i.id));
+    const nextChecked = !allVisibleSelected;
+    setCartItems((prev) =>
+      prev.map((item) =>
+        visibleIds.has(item.id) ? { ...item, checked: nextChecked } : item,
+      ),
+    );
+  };
+
+  const handleRemoveAllVisible = async () => {
+    if (visibleCartItems.length === 0) return;
+    const removeIds = new Set(visibleCartItems.map((i) => i.id));
+    const remaining = cartItems.filter((item) => !removeIds.has(item.id));
+    setCartItems(remaining);
+    await saveCartItems(remaining);
+    await Promise.allSettled(
+      visibleCartItems.map((item) =>
+        ApiService.removeFromCart(String(item.id)).catch(() => {}),
+      ),
+    );
+  };
+
   const onChangeDate = (event: any, selectedDate?: Date) => {
     if (selectedDate) {
       setDate(selectedDate);
@@ -462,6 +488,10 @@ export default function CartScreen() {
         let firstPrinterId: number | undefined;
         let firstPrinterName: string | undefined;
 
+        const parsedBudget = result.estimatedAmount
+          ? Number(result.estimatedAmount)
+          : NaN;
+
         for (const [pid, group] of itemsByPrinter.entries()) {
           const payload = group.map((item) => ({
             designId: Number(item.designId),
@@ -471,7 +501,10 @@ export default function CartScreen() {
             mockItemId: Number(item.mockId),
             customDesign: false,
             sourceOfItem: result.hasOwnItem ? "From Customer" : "From Printer",
-            estimatedAmount: Number(item.price) * (Number(item.quantity) || 1),
+            estimatedAmount:
+              Number.isFinite(parsedBudget) && parsedBudget > 0
+                ? parsedBudget
+                : Number(item.price) * (Number(item.quantity) || 1),
             dateOfDelivery: result.dateOfDelivery || "",
             deliveryAddress: {
               name: result.deliveryAddress.name,
@@ -480,6 +513,17 @@ export default function CartScreen() {
               longitude: result.deliveryAddress.longitude,
               country: "Nigeria",
             },
+            ...(result.hasOwnItem && result.pickupAddress
+              ? {
+                  pickupAddress: {
+                    name: result.pickupAddress.name,
+                    address: result.pickupAddress.name,
+                    latitude: result.pickupAddress.latitude,
+                    longitude: result.pickupAddress.longitude,
+                    country: "Nigeria",
+                  },
+                }
+              : {}),
             printerId: pid,
           }));
           const res = await ApiService.createPrintOrders(payload);
@@ -534,6 +578,9 @@ export default function CartScreen() {
         dateOfDelivery: result.dateOfDelivery,
         deliveryAddress: JSON.stringify(result.deliveryAddress),
         hasOwnItem: String(result.hasOwnItem),
+        ...(result.estimatedAmount
+          ? { estimatedAmount: result.estimatedAmount }
+          : {}),
         ...(result.pickupAddress
           ? { pickupAddress: JSON.stringify(result.pickupAddress) }
           : {}),
@@ -1411,70 +1458,28 @@ export default function CartScreen() {
 
       {/* ================= BOTTOM BAR ================= */}
       {totalItemCount > 0 && (
-        <View
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: bottomNavHeight,
-            backgroundColor: isDark ? "#1C1C1E" : "#FFFFFF",
-            borderTopWidth: 1,
-            borderTopColor: isDark ? "#2C2C2E" : "#E8E8EC",
-            paddingHorizontal: 20,
-            paddingTop: 12,
-            paddingBottom: 14,
+        <CartSummaryFooter
+          isDark={isDark}
+          cartTab={cartTab}
+          bottomNavHeight={bottomNavHeight}
+          designCost={designCost}
+          selectedItems={selectedItems}
+          visibleCount={visibleCartItems.length}
+          allVisibleSelected={allVisibleSelected}
+          onToggleSelectAll={handleToggleSelectAllVisible}
+          onRemoveAll={handleRemoveAllVisible}
+          onPressPrint={handlePrintNow}
+          onInstantCheckoutSuccess={async () => {
+            const orderedIds = new Set(selectedItems.map((i) => String(i.id)));
+            const remaining = cartItems.filter((c) => !orderedIds.has(String(c.id)));
+            setCartItems(remaining);
+            await saveCartItems(remaining);
+            await Promise.allSettled(
+              selectedItems.map((i) => ApiService.removeFromCart(String(i.id)).catch(() => {})),
+            );
+            router.push("/(tabs)/manage-order");
           }}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 12,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 14,
-                color: isDark ? "#A6A1B1" : "#6B6875",
-              }}
-            >
-              Design cost
-            </Text>
-            <Text
-              style={{
-                fontSize: 18,
-                fontWeight: "800",
-                color: isDark ? "#FFFFFF" : "#1C1C1E",
-              }}
-            >
-              {formatNaira(designCost)}
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            onPress={handlePrintNow}
-            disabled={selectedItems.length === 0}
-            style={{
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: 26,
-              paddingVertical: 15,
-              backgroundColor:
-                selectedItems.length === 0 ? "#C7C7CC" : "#3B2D85",
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 15,
-                fontWeight: "700",
-                color: "#FFFFFF",
-              }}
-            >
-              Print Now ({selectedItems.length})
-            </Text>
-          </TouchableOpacity>
-        </View>
+        />
       )}
 
       {/* Modals */}
@@ -1609,5 +1614,242 @@ export default function CartScreen() {
         onContinue={handlePrintPreferencesContinue}
       />
     </View>
+  );
+}
+
+function CartSummaryFooter({
+  isDark,
+  cartTab,
+  bottomNavHeight,
+  designCost,
+  selectedItems,
+  visibleCount,
+  allVisibleSelected,
+  onToggleSelectAll,
+  onRemoveAll,
+  onPressPrint,
+  onInstantCheckoutSuccess,
+}: {
+  isDark: boolean;
+  cartTab: "select" | "designated";
+  bottomNavHeight: number;
+  designCost: number;
+  selectedItems: any[];
+  visibleCount: number;
+  allVisibleSelected: boolean;
+  onToggleSelectAll: () => void;
+  onRemoveAll: () => void;
+  onPressPrint: () => void;
+  onInstantCheckoutSuccess: () => void;
+}) {
+  const [showInstantModal, setShowInstantModal] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const InstantCheckoutModal =
+    require("@/components/InstantCheckoutModal")
+      .default as typeof import("@/components/InstantCheckoutModal").default;
+
+  const allSelectedAreInfluencer =
+    selectedItems.length > 0 &&
+    selectedItems.every((i) =>
+      Boolean(i?.influencerDesign || i?.influencerMerch),
+    );
+
+  const handlePrimaryPress = () => {
+    if (allSelectedAreInfluencer) {
+      setShowInstantModal(true);
+      return;
+    }
+    onPressPrint();
+  };
+
+  return (
+    <>
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: bottomNavHeight,
+          backgroundColor: isDark ? "#1C1C1E" : "#FFFFFF",
+          borderTopWidth: 1,
+          borderTopColor: isDark ? "#2C2C2E" : "#E8E8EC",
+          paddingHorizontal: 20,
+          paddingTop: 10,
+          paddingBottom: 14,
+        }}
+      >
+        {visibleCount > 0 && (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 8,
+            }}
+          >
+            <TouchableOpacity
+              onPress={onToggleSelectAll}
+              style={{ flexDirection: "row", alignItems: "center" }}
+            >
+              <Ionicons
+                name={allVisibleSelected ? "checkbox" : "square-outline"}
+                size={18}
+                color={allVisibleSelected ? "#3E2F8A" : "#8E8E93"}
+              />
+              <Text
+                style={{
+                  marginLeft: 6,
+                  fontSize: 12,
+                  fontWeight: "600",
+                  color: isDark ? "#E5E5EA" : "#374151",
+                }}
+              >
+                Select all items in cart ({visibleCount})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={onRemoveAll}>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#EB5757" }}>
+                Remove all
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <TouchableOpacity
+          onPress={() => setExpanded((v) => !v)}
+          activeOpacity={0.8}
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginBottom: expanded ? 6 : 10,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: "600",
+                color: isDark ? "#A6A1B1" : "#6B6875",
+              }}
+            >
+              Subtotal
+            </Text>
+            <Ionicons
+              name={expanded ? "chevron-down" : "chevron-up"}
+              size={14}
+              color="#8E8E93"
+              style={{ marginLeft: 4 }}
+            />
+          </View>
+          <Text
+            style={{
+              fontSize: 18,
+              fontWeight: "800",
+              color: isDark ? "#FFFFFF" : "#1C1C1E",
+            }}
+          >
+            {formatNaira(designCost)}
+          </Text>
+        </TouchableOpacity>
+
+        {expanded && (
+          <View
+            style={{
+              marginBottom: 10,
+              borderRadius: 12,
+              backgroundColor: isDark ? "#252528" : "#F8F7FC",
+              padding: 10,
+              gap: 4,
+            }}
+          >
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Text style={{ fontSize: 12, color: isDark ? "#A6A1B1" : "#6B6875" }}>
+                Design cost
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: "700", color: isDark ? "#FFF" : "#1C1C1E" }}>
+                {formatNaira(designCost)}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Text style={{ fontSize: 12, color: isDark ? "#A6A1B1" : "#6B6875" }}>
+                Printing cost
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#8E8E93" }}>
+                {allSelectedAreInfluencer ? "Included" : "-"}
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Text style={{ fontSize: 12, color: isDark ? "#A6A1B1" : "#6B6875" }}>
+                Pickup/delivery
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: "600", color: "#8E8E93" }}>
+                {allSelectedAreInfluencer ? "Included" : "-"}
+              </Text>
+            </View>
+            <Text
+              style={{
+                marginTop: 4,
+                fontSize: 11,
+                color: "#5B4BB7",
+              }}
+            >
+              {allSelectedAreInfluencer
+                ? "All selected items qualify for instant Paystack checkout."
+                : cartTab === "designated"
+                  ? "Locked items will be sent directly to the attached printer."
+                  : "Printing & delivery costs will be finalized by your chosen printer."}
+            </Text>
+          </View>
+        )}
+
+        <TouchableOpacity
+          onPress={handlePrimaryPress}
+          disabled={selectedItems.length === 0}
+          style={{
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 26,
+            paddingVertical: 14,
+            backgroundColor:
+              selectedItems.length === 0 ? "#C7C7CC" : "#3E2F8A",
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 15,
+              fontWeight: "700",
+              color: "#FFFFFF",
+            }}
+          >
+            {allSelectedAreInfluencer
+              ? `Instant Checkout (${selectedItems.length})`
+              : `Print (${selectedItems.length})`}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <InstantCheckoutModal
+        visible={showInstantModal}
+        items={selectedItems.map((i) => ({
+          designId: Number(i.designId),
+          mockItemId: Number(i.mockId),
+          title: i.name || "Design",
+          imageUrl: i.imageUrl,
+          colour: i.colour,
+          size: i.size,
+          quantity: Number(i.quantity) || 1,
+          unitPrice: Number(i.price) || 0,
+          printerId: i.printerId,
+          fixedPrice: i.fixedPrice ?? null,
+        }))}
+        onClose={() => setShowInstantModal(false)}
+        onSuccess={() => {
+          setShowInstantModal(false);
+          onInstantCheckoutSuccess();
+        }}
+      />
+    </>
   );
 }

@@ -77,7 +77,7 @@ export interface PrintOrderPayloadItem {
   customDesign: boolean;
   /** "From Customer" when hasOwnItem is true, "From Printer" when false */
   sourceOfItem: string;
-  estimatedAmount: string | number;
+  estimatedAmount?: string | number;
   dateOfDelivery: string;
   deliveryAddress: {
     name: string;
@@ -85,6 +85,23 @@ export interface PrintOrderPayloadItem {
     latitude: number;
     longitude: number;
     country?: string;
+    phoneNumber?: string;
+    email?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+  };
+  pickupAddress?: {
+    name: string;
+    address?: string;
+    latitude: number;
+    longitude: number;
+    country?: string;
+    phoneNumber?: string;
+    email?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
   };
   printerId: number;
 }
@@ -1274,6 +1291,61 @@ class ApiService {
     const profileType = getProfileType();
     const response = await api.patch(`/orders/${orderId}/cancel`, {}, {
       headers: { profileType },
+    });
+    return response.data;
+  }
+
+  async createInstantOrder(payload: {
+    items: {
+      designId: number;
+      mockItemId: number;
+      colour?: string;
+      size?: string;
+      quantity: number;
+    }[];
+    deliveryAddress: {
+      name: string;
+      latitude: number;
+      longitude: number;
+    };
+    phoneNumber: string;
+  }) {
+    const profileType = getProfileType();
+    const response = await api.post('/orders/instant', payload, {
+      headers: { profileType },
+    });
+    return response.data;
+  }
+
+  async initiateSponsoredPayment(orderId: string | number) {
+    const profileType = getProfileType();
+    const response = await api.post(`/sponsored-payments/order/${orderId}`, {}, {
+      headers: { profileType },
+    });
+    return response.data;
+  }
+
+  async requestLogistics(orderId: string | number, requestType: 'DELIVERY' | 'PICKUP' = 'DELIVERY') {
+    const profileType = getProfileType();
+    const response = await api.post(
+      '/logistics/request',
+      { orderId: Number(orderId), requestType },
+      { headers: { profileType } },
+    );
+    return response.data;
+  }
+
+  async getPrinterGroupedDesigns(options?: { page?: number; size?: number }) {
+    const response = await api.get('/orders/printer/grouped', {
+      params: { page: options?.page ?? 0, size: options?.size ?? 1000 },
+      headers: { profileType: 'PRINTER' },
+    });
+    return response.data;
+  }
+
+  async getPrinterGroupedOrders(designId: string | number) {
+    const response = await api.get(`/orders/printer/grouped/${designId}`, {
+      headers: { profileType: 'PRINTER' },
     });
     return response.data;
   }

@@ -18,16 +18,12 @@ export default function SelectItemsScreen() {
   const { items, setItems } = useCustomDesignStore();
   const [selected, setSelected] = useState<string[]>(items || []);
 
-  const atLimit = selected.length >= MAX_SELECTIONS;
-
   const toggle = (item: string) => {
-    setSelected((current) => {
-      if (current.includes(item)) {
-        return current.filter((value) => value !== item);
-      }
-      if (current.length >= MAX_SELECTIONS) return current;
-      return [...current, item];
-    });
+    setSelected((current) =>
+      current.includes(item)
+        ? current.filter((value) => value !== item)
+        : [...current, item],
+    );
   };
 
   const apply = () => {
@@ -48,8 +44,8 @@ export default function SelectItemsScreen() {
       </View>
 
       <View style={[styles.counter, { backgroundColor: theme.surfaceMuted }]}>
-        <Text style={[styles.counterText, { color: atLimit ? theme.primary : theme.textMuted }]}>
-          {selected.length}/{MAX_SELECTIONS} selected{atLimit ? ' limit reached' : ''}
+        <Text style={[styles.counterText, { color: selected.length > 0 ? theme.primary : theme.textMuted }]}>
+          {selected.length} item{selected.length === 1 ? '' : 's'} selected
         </Text>
       </View>
 
@@ -57,17 +53,15 @@ export default function SelectItemsScreen() {
         <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           {DEFAULT_PRINT_ITEMS.map((item, index) => {
             const isChecked = selected.includes(item);
-            const isDisabled = !isChecked && atLimit;
             const isLast = index === DEFAULT_PRINT_ITEMS.length - 1;
             return (
               <TouchableOpacity
                 key={item}
-                activeOpacity={isDisabled ? 1 : 0.75}
-                onPress={() => !isDisabled && toggle(item)}
+                activeOpacity={0.75}
+                onPress={() => toggle(item)}
                 style={[
                   styles.optionRow,
                   !isLast && { borderBottomColor: theme.border, borderBottomWidth: StyleSheet.hairlineWidth },
-                  isDisabled && { opacity: 0.4 },
                 ]}>
                 <Text style={[styles.optionText, { color: isChecked ? theme.primary : theme.text }]}>
                   {item}

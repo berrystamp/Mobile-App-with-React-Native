@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -21,6 +22,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppAlert } from '@/components/common/AppAlert';
 import BottomSheetModal from '@/components/common/BottomSheetModal';
 import { formatNaira } from '@/lib/currency';
+import { useFileUpload } from '@/hooks/useFileUpload';
 import { getMemoryMyProfileId, normalizeMessagesResponse } from '@/lib/messages';
 import { buildAutographHtml, buildDeliveryNoteHtml, shareHtmlAsPdf } from '@/lib/orderDocuments';
 import { resolveOrderAmounts } from '@/lib/orders';
@@ -61,14 +63,13 @@ const getDeadline = (order: any): Date | null => {
 
 const getCountdownParts = (deadline: Date | null): string[] => {
   if (!deadline) return ['00', '00', '00', '00'];
-  const diff = deadline.getTime() - Date.now();
-  if (diff <= 0) return ['00', '00', '00', '00'];
+  const absDiff = Math.abs(deadline.getTime() - Date.now());
   const pad = (n: number) => String(n).padStart(2, '0');
   return [
-    pad(Math.floor(diff / 86400000)),
-    pad(Math.floor((diff % 86400000) / 3600000)),
-    pad(Math.floor((diff % 3600000) / 60000)),
-    pad(Math.floor((diff % 60000) / 1000)),
+    pad(Math.floor(absDiff / 86400000)),
+    pad(Math.floor((absDiff % 86400000) / 3600000)),
+    pad(Math.floor((absDiff % 3600000) / 60000)),
+    pad(Math.floor((absDiff % 60000) / 1000)),
   ];
 };
 
@@ -186,6 +187,7 @@ export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const role = toProfileType(useAuthStore((state) => state.role));
   const { show: showAlert, element: alertElement } = useAppAlert();
+  const { uploadFile, uploading: uploadingDeliverable } = useFileUpload();
 
   const isCustomer = role === 'CUSTOMER';
   const isPrinterRole = role === 'PRINTER';
@@ -309,6 +311,7 @@ export default function OrderDetailScreen() {
 
   const deadline = useMemo(() => getDeadline(order), [order]);
   const hideCountdown = ['COMPLETED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(status);
+  const isOverdue = Boolean(deadline && !hideCountdown && deadline.getTime() < Date.now());
   useEffect(() => {
     if (!deadline || hideCountdown) return;
     const tick = () => setTimeLeft(getCountdownParts(deadline));
@@ -350,6 +353,72 @@ export default function OrderDetailScreen() {
     run('confirm', () => ApiService.confirmOrder(order.id), 'Order confirmed', 'Order confirmed.');
 
   const handleContactLogistics = () => setLogisticsOpen(true);
+
+  const handleRequestDispatch = async () => {
+    if (!order?.id || busy) return;
+    setBusy('logistics');
+    try {
+      await ApiService.requestLogistics(order.id, 'DELIVERY');
+      setLogisticsOpen(false);
+      setLogisticsAck(true);
+      showAlert({
+        type: 'success',
+        title: 'Dispatch requested',
+        message: 'Berrystamp dispatch has been notified for delivery.',
+      });
+      await loadOrder(true);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Logistics request failed',
+        message: e?.response?.data?.responseMessage || e?.message || 'Unable to request Berrystamp dispatch right now.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUploadDesignerDeliverable = async () => {
+    if (!order?.id || busy || uploadingDeliverable) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showAlert({
+          type: 'warning',
+          title: 'Permission required',
+          message: 'Please allow media library access to upload your design.',
+        });
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.9,
+      });
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+      setBusy('upload-design');
+      const uploaded = await uploadFile(picked.assets[0].uri);
+      if (!uploaded?.path) {
+        throw new Error('Could not resolve uploaded file path.');
+      }
+      await ApiService.uploadOrderDesign(order.id, uploaded.path);
+      showAlert({
+        type: 'success',
+        title: 'Design uploaded',
+        message: 'Your deliverable was uploaded for client review.',
+      });
+      await loadDesigns();
+      await loadOrder(true);
+    } catch (e: any) {
+      showAlert({
+        type: 'error',
+        title: 'Upload failed',
+        message: e?.response?.data?.responseMessage || e?.message || 'Unable to upload design.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleSubmitReview = async () => {
     const latest = designs[0];
@@ -474,9 +543,24 @@ export default function OrderDetailScreen() {
     }
   };
 
+  const handleBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/manage-order');
+    }
+  }, []);
+
   if (loading && !order) {
     return (
       <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
+        <TouchableOpacity
+          onPress={handleBack}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={{ padding: 16, alignSelf: 'flex-start' }}
+        >
+          <Ionicons name="arrow-back" size={24} color={theme.text} />
+        </TouchableOpacity>
         <View style={styles.center}>
           <ActivityIndicator size="large" color={theme.accent} />
         </View>
@@ -487,7 +571,11 @@ export default function OrderDetailScreen() {
   if (!order) {
     return (
       <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
-        <TouchableOpacity onPress={() => router.back()} style={{ padding: 16 }}>
+        <TouchableOpacity
+          onPress={handleBack}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={{ padding: 16, alignSelf: 'flex-start' }}
+        >
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
         <View style={styles.center}>
@@ -586,9 +674,27 @@ export default function OrderDetailScreen() {
     if (status === 'AWAITING_CONFIRMATION') return <Info text="Waiting for customer to accept order" />;
     if (designsLoading) return <ActivityIndicator color={theme.accent} />;
     if (designs.length > 0) {
-      return <Btn label="Mark as Complete" kind="secondary" loading={busy === 'deliver'} onPress={handleProviderDeliver} />;
+      return (
+        <View style={{ gap: 10 }}>
+          <Btn
+            label="Upload Review"
+            kind="secondary"
+            icon="cloud-upload-outline"
+            loading={busy === 'upload-design' || uploadingDeliverable}
+            onPress={handleUploadDesignerDeliverable}
+          />
+          <Btn label="Mark as Complete" loading={busy === 'deliver'} onPress={handleProviderDeliver} />
+        </View>
+      );
     }
-    return <Info text="No design delivered yet. Upload your design from the web app to deliver this order." />;
+    return (
+      <Btn
+        label="Deliver Order (Upload Design)"
+        icon="cloud-upload-outline"
+        loading={busy === 'upload-design' || uploadingDeliverable}
+        onPress={handleUploadDesignerDeliverable}
+      />
+    );
   };
 
   const renderDesignSection = () => {
@@ -827,7 +933,11 @@ export default function OrderDetailScreen() {
     <ThemeCtx.Provider value={theme}>
     <SafeAreaView edges={['top']} style={[styles.safe, { backgroundColor: theme.bg }]}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={{ padding: 4 }}>
+        <TouchableOpacity
+          onPress={handleBack}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' }}
+        >
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </TouchableOpacity>
         <Text numberOfLines={1} style={[styles.headerTitle, { color: theme.text }]}>{order.title || 'Order'}</Text>
@@ -871,14 +981,14 @@ export default function OrderDetailScreen() {
             {renderActions()}
             {!hideCountdown && deadline ? (
               <View style={{ marginTop: 16 }}>
-                <Text style={{ textAlign: 'center', color: theme.sub, fontSize: 11, letterSpacing: 1.5, fontWeight: '700', marginBottom: 10 }}>
-                  {timeLeft.every((p) => p === '00') ? 'DELIVERY WINDOW CLOSED' : 'TIME REMAINING'}
+                <Text style={{ textAlign: 'center', color: isOverdue ? theme.danger : theme.sub, fontSize: 11, letterSpacing: 1.5, fontWeight: '700', marginBottom: 10 }}>
+                  {isOverdue ? 'OVERDUE BY' : 'TIME REMAINING'}
                 </Text>
                 <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
                   {timeLeft.map((part, i) => (
-                    <View key={countdownLabels[i]} style={[styles.timeBox, { backgroundColor: theme.input }]}>
-                      <Text style={{ color: theme.accent, fontSize: 20, fontWeight: '800' }}>{part}</Text>
-                      <Text style={{ color: theme.sub, fontSize: 9, fontWeight: '700' }}>{countdownLabels[i].toUpperCase()}</Text>
+                    <View key={countdownLabels[i]} style={[styles.timeBox, { backgroundColor: isOverdue ? (isDark ? '#3B1219' : '#FDECEA') : theme.input }]}>
+                      <Text style={{ color: isOverdue ? theme.danger : theme.accent, fontSize: 20, fontWeight: '800' }}>{part}</Text>
+                      <Text style={{ color: isOverdue ? theme.danger : theme.sub, fontSize: 9, fontWeight: '700' }}>{countdownLabels[i].toUpperCase()}</Text>
                     </View>
                   ))}
                 </View>
@@ -924,18 +1034,23 @@ export default function OrderDetailScreen() {
         visible={logisticsOpen}
         onClose={() => {
           setLogisticsOpen(false);
-          setLogisticsAck(true);
         }}
       >
-        <View style={{ alignItems: 'center', gap: 8 }}>
-          <Ionicons name="information-circle" size={48} color={theme.accent} />
+        <View style={{ alignItems: 'center', gap: 10 }}>
+          <Ionicons name="bicycle-outline" size={44} color={theme.accent} />
           <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>Contact logistics</Text>
-          <Text style={{ color: theme.sub, textAlign: 'center', marginBottom: 8 }}>
-            This feature is currently not available. Employ local logistics.
+          <Text style={{ color: theme.sub, textAlign: 'center', marginBottom: 4 }}>
+            Request Berrystamp dispatch to deliver this order, or arrange local delivery directly.
           </Text>
-          <View style={{ alignSelf: 'stretch' }}>
+          <View style={{ alignSelf: 'stretch', gap: 10 }}>
             <Btn
-              label="Okay"
+              label="Get Berrystamp dispatch"
+              loading={busy === 'logistics'}
+              onPress={handleRequestDispatch}
+            />
+            <Btn
+              label="Use local logistics"
+              kind="secondary"
               onPress={() => {
                 setLogisticsOpen(false);
                 setLogisticsAck(true);

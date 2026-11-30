@@ -1,373 +1,749 @@
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Dimensions, RefreshControl, ScrollView,
-  StyleSheet, Text, TextInput, TouchableOpacity, View, useColorScheme
+  ActivityIndicator,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+  useColorScheme,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
-import { useAppAlert } from '@/components/common/AppAlert';
-import { getAccountProfile } from '@/lib/accountProfile';
-import { formatNaira } from '@/lib/currency';
-import { normalizeManageOrderListResponse } from '@/lib/orders';
 import ApiService from '@/services/apiClient';
-import { toProfileType, useAuthStore } from '@/store/authStore';
-import type { ManageOrderItem, ManageOrderStatus } from '@/types';
+import { useAuthStore, toProfileType } from '@/store/authStore';
+import { useAppAlert } from '@/components/common/AppAlert';
+import {
+  normalizeManageOrderListResponse,
+  normalizePrinterGroupedOrdersToManageItems,
+} from '@/lib/orders';
+import { formatNaira } from '@/lib/currency';
+import type { ManageOrderItem } from '@/types';
 
-// 2. Get the screen width
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const WEB_TABS = [
+  { key: 'All Orders', label: 'All Orders' },
+  { key: 'Active Orders', label: 'Active Orders' },
+  { key: 'Completed', label: 'Completed' },
+  { key: 'Cancelled', label: 'Cancelled' },
+] as const;
 
-type FilterType = 'All' | ManageOrderStatus;
-const FILTERS: FilterType[] = ['All', 'Active', 'Completed', 'Canceled'];
+type FilterTab = (typeof WEB_TABS)[number]['key'];
 
-const STATUS_COLOR: Record<ManageOrderStatus, string> = {
-  Active: '#4D44B5',
-  Completed: '#22B573',
-  Canceled: '#FF5B5B',
-};
+function getStatusBadgeColors(rawStatus: string, status: string, isDark: boolean) {
+  const key = (rawStatus || status || '').toUpperCase();
+  if (key.includes('COMPLETED') || key.includes('DELIVERED')) {
+    return {
+      bg: isDark ? '#064E3B' : '#ECFDF5',
+      text: isDark ? '#6EE7B7' : '#047857',
+      border: isDark ? '#047857' : '#A7F3D0',
+    };
+  }
+  if (key === 'ACTIVE' || key === 'IN_PROGRESS') {
+    return {
+      bg: isDark ? '#1E3A8A' : '#EFF6FF',
+      text: isDark ? '#93C5FD' : '#1D4ED8',
+      border: isDark ? '#1D4ED8' : '#BFDBFE',
+    };
+  }
+  if (
+    key.includes('CANCEL') ||
+    key.includes('REJECT') ||
+    key.includes('DECLIN')
+  ) {
+    return {
+      bg: isDark ? '#7F1D1D' : '#FEF2F2',
+      text: isDark ? '#FCA5A5' : '#B91C1C',
+      border: isDark ? '#991B1B' : '#FECACA',
+    };
+  }
+  return {
+    bg: isDark ? '#451A03' : '#FFFBEB',
+    text: isDark ? '#FCD34D' : '#B45309',
+    border: isDark ? '#92400E' : '#FDE68A',
+  };
+}
 
-const STATUS_BG: Record<ManageOrderStatus, string> = {
-  Active: '#EEF0FF',
-  Completed: '#E8F8EF',
-  Canceled: '#FFF0F0',
-};
-
-const STATUS_BG_DARK: Record<ManageOrderStatus, string> = {
-  Active: '#1E1C3A',
-  Completed: '#0D2A1A',
-  Canceled: '#2A0D0D',
-};
-
-// const MOCK_ORDERS: ManageOrderItem[] = [
-//   {
-//     id: '1',
-//     title: 'Jollof Rice & Chicken Combo',
-//     shopName: "Mama Nkechi's Kitchen",
-//     code: 'ORD-10234',
-//     amount: 4500,
-//     status: 'Active',
-//   },
-//   {
-//     id: '2',
-//     title: 'Office Stationery Bundle',
-//     shopName: 'PrintHub Supplies',
-//     code: 'ORD-10198',
-//     amount: 12750,
-//     status: 'Completed',
-//   },
-//   {
-//     id: '3',
-//     title: 'Wireless Earbuds Pro',
-//     shopName: 'GadgetZone NG',
-//     code: 'ORD-10177',
-//     amount: 23000,
-//     status: 'Canceled',
-//   },
-// ] as ManageOrderItem[];
-
-
+function matchesTab(item: ManageOrderItem, tab: FilterTab): boolean {
+  const raw = (item.rawStatus || item.status || '').toUpperCase();
+  if (tab === 'All Orders') return true;
+  if (tab === 'Completed') {
+    return raw === 'COMPLETED' || raw === 'DELIVERED' || item.status === 'Completed';
+  }
+  if (tab === 'Cancelled') {
+    return (
+      raw === 'CANCELLED' ||
+      raw === 'CANCELED' ||
+      raw === 'REJECTED' ||
+      raw === 'DECLINED' ||
+      item.status === 'Canceled'
+    );
+  }
+  // Active Orders includes REVIEW, ACTIVE, PICKUP_REQUESTED, DELIVER_REQUESTED, AWAITING_CONFIRMATION
+  return !matchesTab(item, 'Completed') && !matchesTab(item, 'Cancelled');
+}
 
 export default function ManageOrderScreen() {
-  const isDark = useColorScheme() === 'dark';
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const role = useAuthStore((state) => state.role);
-  const [search, setSearch] = useState('');
-  const [activeFilter, setActiveFilter] = useState<FilterType>('All');
+  const isDark = useColorScheme() === 'dark';
+  const role = useAuthStore((s) => s.role);
+  const profileType = toProfileType(role);
+  const isPrinter = profileType === 'PRINTER';
+  const { element: alertElement } = useAppAlert();
+
   const [orders, setOrders] = useState<ManageOrderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab] = useState<FilterTab>('All Orders');
+  const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState<Date | null>(null);
   const [toDate, setToDate] = useState<Date | null>(null);
-  const [showFromPicker, setShowFromPicker] = useState(false);
-  const [showToPicker, setShowToPicker] = useState(false);
-  const { show: showAlert, element: alertElement } = useAppAlert();
+  const [pickerTarget, setPickerTarget] = useState<'from' | 'to' | null>(null);
 
+  const loadOrders = useCallback(
+    async (isRefresh = false) => {
+      try {
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
 
-  const statusCount = useMemo(() => {
-  return {
-    All: orders.length,
-    Active: orders.filter(order => order.status === 'Active').length,
-    Completed: orders.filter(order => order.status === 'Completed').length,
-    Canceled: orders.filter(order => order.status === 'Canceled').length,
-  };
-}, [orders]);
+        const [ordersRes, groupedRes] = await Promise.all([
+          ApiService.getManageOrders({ profileType, page: 0, size: 100 }),
+          isPrinter
+            ? ApiService.getPrinterGroupedDesigns({ page: 0, size: 50 }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
 
-  const formatDate = (d: Date | null) =>
-  d ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'From';
+        const normalizedOrders = normalizeManageOrderListResponse(ordersRes);
+        const groupedResult =
+          isPrinter && groupedRes
+            ? normalizePrinterGroupedOrdersToManageItems(groupedRes)
+            : { groupedDesignItems: [] as ManageOrderItem[], groupedOrderIds: new Set<string>() };
 
-  const theme = {
-    background: isDark ? '#121212' : '#F7F6FC',
-    surface: isDark ? '#1E1E1E' : '#FFFFFF',
-    card: isDark ? '#1A1A1A' : '#FFFFFF',
-    border: isDark ? '#2E2E2E' : '#E6E3EC',
-    text: isDark ? '#FFFFFF' : '#2E2C35',
-    subtext: isDark ? '#A4A0AE' : '#8D8A95',
-    muted: isDark ? '#908A9B' : '#B7B4BE',
-    pill: isDark ? '#2A2A2A' : '#F0EEF9',
-    pillActive: '#4D44B5',
-    inputBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    shadow: isDark ? '#000' : '#D7D1E6',
-  };
+        const groupedDesignIds = new Set<string>();
+        groupedResult.groupedDesignItems.forEach((g) => {
+          if (g.groupedDesignId != null) groupedDesignIds.add(String(g.groupedDesignId));
+        });
 
-  const loadOrders = useCallback(async (isRefresh = false) => {
-    try {
-      if (!isRefresh) setLoading(true);
-      const activeRole = toProfileType(role);
-      const [profileRes, response] = await Promise.all([
-        ApiService.getMyProfile().catch(() => null),
-        ApiService.getManageOrders({ profileType: activeRole }),
-      ]);
-      if (toProfileType(useAuthStore.getState().role) !== activeRole) return;
-      const rawUser = profileRes?.responseBody || profileRes || {};
-      const roleProfile = getAccountProfile(rawUser, activeRole);
-      const activeProfileId = roleProfile?.id ? Number(roleProfile.id) : undefined;
-      setOrders(normalizeManageOrderListResponse(response, activeRole, activeProfileId));
-    } catch (error: any) {
-      showAlert({ type: 'error', title: 'Unable to load orders', message: error?.response?.data?.responseMessage || error?.message || 'Please try again.' });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [role]);
+        const ungroupedOrders = normalizedOrders.filter((o) => {
+          if (groupedResult.groupedOrderIds.has(String(o.id))) return false;
+          if (
+            isPrinter &&
+            o.influencerMerch &&
+            groupedResult.groupedDesignItems.length > 0 &&
+            groupedDesignIds.size > 0
+          ) {
+            return false;
+          }
+          return true;
+        });
+
+        setOrders([...groupedResult.groupedDesignItems, ...ungroupedOrders]);
+      } catch (err) {
+        console.error('Failed to fetch manage orders:', err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [isPrinter, profileType],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      void loadOrders();
+      void loadOrders(false);
     }, [loadOrders]),
   );
 
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadOrders(true);
-  }, [loadOrders]);
+  const tabCounts = useMemo(() => {
+    const counts: Record<FilterTab, number> = {
+      'All Orders': orders.length,
+      'Active Orders': 0,
+      Completed: 0,
+      Cancelled: 0,
+    };
+    orders.forEach((o) => {
+      if (matchesTab(o, 'Completed')) counts.Completed += 1;
+      else if (matchesTab(o, 'Cancelled')) counts.Cancelled += 1;
+      else counts['Active Orders'] += 1;
+    });
+    return counts;
+  }, [orders]);
 
   const filteredOrders = useMemo(() => {
-  return orders.filter((order) => {
-    const matchesFilter = activeFilter === 'All' || order.status === activeFilter;
-    const query = search.trim().toLowerCase();
-    const matchesSearch = !query || (order.title + ' ' + order.shopName + ' ' + order.code).toLowerCase().includes(query);
+    const q = searchQuery.trim().toLowerCase();
+    return orders.filter((item) => {
+      if (!matchesTab(item, activeTab)) return false;
 
-    let matchesDate = true;
-    if (fromDate || toDate) {
-      const orderDate = order.createdAt ? new Date(order.createdAt) : null;
-      if (orderDate) {
-        if (fromDate && orderDate < fromDate) matchesDate = false;
-        if (toDate && orderDate > toDate) matchesDate = false;
+      if (q) {
+        const haystack = [
+          item.title,
+          item.customerName,
+          item.shopName,
+          item.code,
+          String(item.id),
+          item.rawStatus,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
       }
-    }
 
-    return matchesFilter && matchesSearch && matchesDate;
-  });
-}, [activeFilter, orders, search, fromDate, toDate]);
+      if (fromDate || toDate) {
+        const rawDateStr = (item as any).createdAt || item.dueOn;
+        const parsedDate =
+          rawDateStr && rawDateStr !== 'TBD' ? new Date(rawDateStr) : null;
+        if (parsedDate && !Number.isNaN(parsedDate.getTime())) {
+          if (fromDate) {
+            const start = new Date(fromDate);
+            start.setHours(0, 0, 0, 0);
+            if (parsedDate < start) return false;
+          }
+          if (toDate) {
+            const end = new Date(toDate);
+            end.setHours(23, 59, 59, 999);
+            if (parsedDate > end) return false;
+          }
+        }
+      }
+
+      return true;
+    });
+  }, [orders, activeTab, searchQuery, fromDate, toDate]);
+
+  const handlePressOrder = (item: ManageOrderItem) => {
+    if (item.isGroupedDesign && item.groupedDesignId) {
+      router.push({
+        pathname: '/(tabs)/influencer-merch-orders/[designId]',
+        params: {
+          designId: String(item.groupedDesignId),
+          designTitle: item.title,
+        },
+      });
+      return;
+    }
+    router.push({
+      pathname: '/(tabs)/order/[id]',
+      params: { id: String(item.id) },
+    });
+  };
+
+  const bg = isDark ? '#121212' : '#F8F8FB';
+  const surface = isDark ? '#1C1C1E' : '#FFFFFF';
+  const border = isDark ? '#2C2C2E' : '#E5E7EB';
+  const textPrimary = isDark ? '#FFFFFF' : '#111827';
+  const textMuted = isDark ? '#9CA3AF' : '#6B7280';
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={{ flex: 1, backgroundColor: theme.background }}>
-      <View style={[styles.screen, { backgroundColor: theme.background }]}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.push('/(tabs)')} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={22} color={theme.text} />
-          </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: theme.text }]}>My Orders</Text>
-          <View style={[styles.countBadge, { backgroundColor: isDark ? '#2A2A2A' : '#EEF0FF' }]}>
-            <Text style={[styles.countText, { color: theme.pillActive }]}>{filteredOrders.length} <Text className='text-gray-400 font-light'>order</Text></Text>
-          </View>
-        </View>
-
-        {/* Search */}
-        <View style={[styles.searchWrap, { borderColor: theme.border, backgroundColor: theme.inputBg }]}>
-          <Ionicons name="search-outline" size={18} color={theme.subtext} />
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search by order name or code"
-            placeholderTextColor={theme.muted}
-            style={[styles.searchInput, { color: theme.text }]}
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={18} color={theme.muted} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {toProfileType(role) === 'PRINTER' && (
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => router.push('/influencer-merch-orders')}
-            style={[styles.influencerBanner, { backgroundColor: isDark ? '#1E1C3A' : '#EEF0FF' }]}
-          >
-            <MaterialCommunityIcons name="crown" size={18} color="#F9A70D" />
-            <Text style={[styles.influencerBannerText, { color: theme.text }]} numberOfLines={2}>
-              Influencer Merch orders are managed separately as grouped, instant-checkout batches.
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={theme.pillActive} />
-          </TouchableOpacity>
-        )}
-
-        {/* Orders List */}
-        <ScrollView
-          style={{ flex: 1 }}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 60 + Math.max(insets.bottom, 8) + 48 }]}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.pillActive} />}
+    <SafeAreaView style={[styles.safe, { backgroundColor: bg }]} edges={['top']}>
+      {/* Header */}
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: surface, borderBottomColor: border },
+        ]}
+      >
+        <TouchableOpacity
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/(tabs)');
+            }
+          }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={[
+            styles.iconBtn,
+            { backgroundColor: isDark ? '#2C2C2E' : '#F3F4F6' },
+          ]}
         >
-          {loading ? (
-            <ActivityIndicator size="large" color="#4D44B5" style={styles.loader} />
-          ) : filteredOrders.length === 0 ? (
-            <View style={[styles.emptyState, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-              <Ionicons name="receipt-outline" size={36} color={theme.subtext} />
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>No orders found</Text>
-              <Text style={[styles.emptyText, { color: theme.subtext }]}>
-                {search ? 'Try a different search term.' : 'You have no orders yet.'}
-              </Text>
-            </View>
-          ) : (
-            filteredOrders.map((order) => (
-              <TouchableOpacity
-                key={order.id}
-                activeOpacity={0.88}
-                onPress={() => router.push({ pathname: '/order/[id]', params: { id: order.id } })}
-                style={[styles.orderCard, { backgroundColor: theme.card, shadowColor: theme.shadow, borderColor: theme.border }]}
-              >
-                <View style={styles.orderRow}>
-                  <View style={[styles.orderIcon, { backgroundColor: isDark ? '#2A2A2A' : '#F4F2FB' }]}>
-                    <Ionicons name="receipt-outline" size={20} color="#4D44B5" />
-                  </View>
-                  <View style={styles.orderContent}>
-                    <View style={styles.orderTopRow}>
-                      <Text style={[styles.orderTitle, { color: theme.text }]} numberOfLines={1}>{order.title}</Text>
-                      <View style={[styles.statusBadge, { backgroundColor: isDark ? STATUS_BG_DARK[order.status] : STATUS_BG[order.status] }]}>
-                        <Text style={[styles.statusText, { color: STATUS_COLOR[order.status] }]}>{order.status}</Text>
-                      </View>
-                    </View>
-                    <Text style={[styles.orderMeta, { color: theme.subtext }]} numberOfLines={1}>
-                      {order.shopName} {order.amount ? '· ' + formatNaira(order.amount) : ''}
-                    </Text>
-                    {order.code ? (
-                      <Text style={[styles.orderCode, { color: theme.muted }]}>#{order.code}</Text>
-                    ) : null}
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={theme.muted} />
-                </View>
-              </TouchableOpacity>
-            ))
-          )}
-        </ScrollView>
+          <Ionicons name="arrow-back" size={20} color={textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: textPrimary }]}>
+          Manage Orders
+        </Text>
+        <View style={styles.countChip}>
+          <Text style={styles.countChipText}>{orders.length}</Text>
+        </View>
       </View>
 
-      {/* Fixed Bottom Filter Pills */}
-      <View style={[
-        styles.bottomFilterContainer, 
-        { 
-          backgroundColor: theme.surface, 
-          borderTopColor: theme.border,
-          paddingBottom: insets.bottom,
-        }
-      ]}>
-        {/* 3. Changed ScrollView to a standard View */}
-        <View style={styles.filterRow}>
-          {FILTERS.map((filter) => {
-            const isActive = activeFilter === filter;
+      {/* Web-style Underline Tabs */}
+      <View
+        style={[
+          styles.tabsBar,
+          { backgroundColor: surface, borderBottomColor: border },
+        ]}
+      >
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tabsContent}
+        >
+          {WEB_TABS.map((tab) => {
+            const active = activeTab === tab.key;
             return (
               <TouchableOpacity
-                key={filter}
-                onPress={() => setActiveFilter(filter)}
-                activeOpacity={0.8}
+                key={tab.key}
+                onPress={() => setActiveTab(tab.key)}
                 style={[
-                  styles.filterPill,
-                  { backgroundColor: isActive ? theme.pillActive : theme.pill },
+                  styles.tabItem,
+                  active && styles.tabItemActive,
                 ]}
               >
-                <Text 
-                  numberOfLines={1} 
-                  adjustsFontSizeToFit // Allows text to slightly shrink if counts get big
-                  style={[styles.filterText, { color: isActive ? '#FFFFFF' : theme.subtext, fontWeight: isActive ? '600' : '400' }]}
+                <Text
+                  style={[
+                    styles.tabText,
+                    { color: active ? '#3E2F8A' : textMuted },
+                    active && styles.tabTextActive,
+                  ]}
                 >
-                  {filter}
-                  {statusCount[filter] > 0 ? '  ' + statusCount[filter] : ''}
+                  {tab.label} ({tabCounts[tab.key]})
                 </Text>
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       </View>
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={{
+          padding: 16,
+          paddingBottom: 60 + Math.max(insets.bottom, 20) + 32,
+        }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => loadOrders(true)}
+            tintColor="#3E2F8A"
+          />
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Search + Date Filters */}
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: surface, borderColor: border },
+          ]}
+        >
+          <Ionicons name="search-outline" size={18} color={textMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search order title, client, ID..."
+            placeholderTextColor={textMuted}
+            style={[styles.searchInput, { color: textPrimary }]}
+          />
+          {searchQuery ? (
+            <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <Ionicons name="close-circle" size={18} color={textMuted} />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <View style={styles.dateRow}>
+          <TouchableOpacity
+            onPress={() => setPickerTarget('from')}
+            style={[
+              styles.dateField,
+              { backgroundColor: surface, borderColor: border },
+            ]}
+          >
+            <Ionicons name="calendar-outline" size={15} color={textMuted} />
+            <Text style={[styles.dateText, { color: fromDate ? textPrimary : textMuted }]}>
+              {fromDate ? `From: ${fromDate.toISOString().split('T')[0]}` : 'From Date'}
+            </Text>
+            {fromDate && (
+              <TouchableOpacity onPress={() => setFromDate(null)}>
+                <Ionicons name="close" size={14} color={textMuted} />
+              </TouchableOpacity>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setPickerTarget('to')}
+            style={[
+              styles.dateField,
+              { backgroundColor: surface, borderColor: border },
+            ]}
+          >
+            <Ionicons name="calendar-outline" size={15} color={textMuted} />
+            <Text style={[styles.dateText, { color: toDate ? textPrimary : textMuted }]}>
+              {toDate ? `To: ${toDate.toISOString().split('T')[0]}` : 'To Date'}
+            </Text>
+            {toDate && (
+              <TouchableOpacity onPress={() => setToDate(null)}>
+                <Ionicons name="close" size={14} color={textMuted} />
+              </TouchableOpacity>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {isPrinter && (
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/influencer-merch-orders')}
+            style={[
+              styles.influencerBanner,
+              { backgroundColor: isDark ? '#251E42' : '#F4F1FC' },
+            ]}
+          >
+            <Ionicons name="sparkles" size={18} color="#3E2F8A" />
+            <Text
+              style={[
+                styles.influencerBannerText,
+                { color: isDark ? '#D5CBFF' : '#3E2F8A' },
+              ]}
+            >
+              View Influencer Merch Design Batches
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color="#3E2F8A" />
+          </TouchableOpacity>
+        )}
+
+        {loading ? (
+          <ActivityIndicator
+            size="large"
+            color="#3E2F8A"
+            style={{ marginTop: 48 }}
+          />
+        ) : filteredOrders.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCard,
+              { backgroundColor: surface, borderColor: border },
+            ]}
+          >
+            <Ionicons name="receipt-outline" size={44} color="#9CA3AF" />
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>
+              No orders found
+            </Text>
+            <Text style={[styles.emptySubtitle, { color: textMuted }]}>
+              Orders matching your selected filter will appear here.
+            </Text>
+          </View>
+        ) : (
+          filteredOrders.map((item) => {
+            const rawLabel = (item.rawStatus || item.status || 'REVIEW').toUpperCase();
+            const badge = getStatusBadgeColors(rawLabel, item.status, isDark);
+
+            return (
+              <TouchableOpacity
+                key={`${item.isGroupedDesign ? 'grp' : 'ord'}-${item.id}`}
+                activeOpacity={0.85}
+                onPress={() => handlePressOrder(item)}
+                style={[
+                  styles.orderCard,
+                  { backgroundColor: surface, borderColor: border },
+                ]}
+              >
+                {/* Row 1: Order Title + Influencer badge + StatusChip */}
+                <View style={styles.cardTopRow}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <View style={styles.titleRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.cardTitle, { color: textPrimary }]}
+                      >
+                        {item.title}
+                      </Text>
+                      {(item.influencerMerch || item.isGroupedDesign) && (
+                        <View style={styles.influencerTag}>
+                          <Text style={styles.influencerTagText}>Influencer</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={[styles.counterparty, { color: textMuted }]}>
+                      {(isPrinter ? item.customerName || item.shopName : item.shopName) ||
+                        (isPrinter ? 'Customer' : 'Berrystamp')}{' '}
+                      • #{item.code || item.id}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.statusChip,
+                      { backgroundColor: badge.bg, borderColor: badge.border },
+                    ]}
+                  >
+                    <Text style={[styles.statusChipText, { color: badge.text }]}>
+                      {item.isGroupedDesign
+                        ? `${item.orderCount || 1} Orders`
+                        : rawLabel.replace(/_/g, ' ')}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Row 2: Due date, Amount & Payment Verification Pill */}
+                <View style={[styles.cardBottomRow, { borderTopColor: border }]}>
+                  <View>
+                    <Text style={[styles.metaLabel, { color: textMuted }]}>
+                      Due On: {item.dueOn || 'TBD'}
+                    </Text>
+                    <Text style={[styles.amountText, { color: '#3E2F8A' }]}>
+                      {item.isGroupedDesign
+                        ? `Tap to view ${item.orderCount || 1} orders`
+                        : formatNaira(Number(item.amount || 0))}
+                    </Text>
+                  </View>
+
+                  {!item.isGroupedDesign && (
+                    <View
+                      style={[
+                        styles.paidPill,
+                        {
+                          backgroundColor: item.paid
+                            ? isDark
+                              ? '#064E3B'
+                              : '#ECFDF5'
+                            : isDark
+                              ? '#27272A'
+                              : '#F3F4F6',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.paidPillText,
+                          {
+                            color: item.paid
+                              ? isDark
+                                ? '#6EE7B7'
+                                : '#047857'
+                              : textMuted,
+                          },
+                        ]}
+                      >
+                        {item.paid ? 'PAYMENT VERIFIED' : 'NOT PAID YET'}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </TouchableOpacity>
+            );
+          })
+        )}
+      </ScrollView>
+
+      {pickerTarget && (
+        <DateTimePicker
+          value={(pickerTarget === 'from' ? fromDate : toDate) || new Date()}
+          mode="date"
+          display={Platform.OS === 'ios' ? 'inline' : 'default'}
+          onChange={(_e, selected) => {
+            if (selected) {
+              if (pickerTarget === 'from') setFromDate(selected);
+              else setToDate(selected);
+            }
+            setPickerTarget(null);
+          }}
+        />
+      )}
+
       {alertElement}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 20, paddingTop: 8 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, minHeight: 44 },
-  backButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginLeft: -8 },
-  headerTitle: { fontSize: 20, fontWeight: '700', flex: 1, marginLeft: 4 },
-  countBadge: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
-  countText: { fontSize: 13, fontWeight: '700' },
-  searchWrap: { flexDirection: 'row', alignItems: 'center', borderRadius: 14, borderWidth: 1, height: 48, paddingHorizontal: 14, marginBottom: 14 },
-  searchInput: { flex: 1, fontSize: 14, marginLeft: 8 },
-  influencerBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 14, marginBottom: 14 },
-  influencerBannerText: { flex: 1, fontSize: 12.5, fontWeight: '500', lineHeight: 17 },
-  scrollContent: { paddingTop: 4, paddingBottom: 16 },
-  orderCard: { borderRadius: 16, marginBottom: 12, padding: 14, borderWidth: 1, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 },
-  orderRow: { flexDirection: 'row', alignItems: 'center' },
-  orderIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
-  orderContent: { flex: 1, marginRight: 8 },
-  orderTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-  orderTitle: { fontSize: 14, fontWeight: '600', flex: 1, marginRight: 8 },
-  statusBadge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
-  statusText: { fontSize: 11, fontWeight: '700' },
-  orderMeta: { fontSize: 12, marginBottom: 2 },
-  orderCode: { fontSize: 11 },
-  loader: { marginTop: 60 },
-  emptyState: { alignItems: 'center', borderRadius: 16, borderWidth: 1, marginTop: 40, padding: 32 },
-  emptyTitle: { fontSize: 16, fontWeight: '600', marginTop: 12 },
-  emptyText: { fontSize: 13, marginTop: 6, textAlign: 'center' },
-  
-  bottomFilterContainer: {
-    borderTopWidth: 1,
-    width: '100%',
-  },
-  filterRow: { 
+  safe: { flex: 1 },
+  header: {
     flexDirection: 'row',
-    paddingHorizontal: 20, 
-    paddingVertical: 12, 
-    gap: 8, // 8px gap between pills
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
   },
-  filterPill: { 
-    // 4. Mathematical width logic: Total width - (horizontal padding: 40px) - (3 gaps of 8px: 24px) / 4 items
-    width: (SCREEN_WIDTH - 40 - 24) / 4, 
-    borderRadius: 20, 
-    paddingVertical: 8,
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filterText: { 
-    fontSize: 12, 
-    textAlign: 'center' 
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: '800',
+    marginLeft: 12,
   },
-
-  dateFilterRow: {
-  flexDirection: 'row',
-  alignItems: 'center',
-  marginBottom: 14,
-},
-dateBox: {
-  flex: 1,
-  flexDirection: 'row',
-  alignItems: 'center',
-  borderRadius: 12,
-  borderWidth: 1,
-  height: 42,
-  paddingHorizontal: 12,
-},
-dateText: {
-  fontSize: 13,
-},
-toLabel: {
-  fontSize: 13,
-  marginHorizontal: 10,
-},
+  countChip: {
+    backgroundColor: '#EFEBF9',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  countChipText: {
+    color: '#3E2F8A',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tabsBar: {
+    borderBottomWidth: 1,
+  },
+  tabsContent: {
+    paddingHorizontal: 16,
+    gap: 20,
+  },
+  tabItem: {
+    paddingVertical: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: {
+    borderBottomColor: '#3E2F8A',
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  tabTextActive: {
+    fontWeight: '800',
+  },
+  scroll: { flex: 1 },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    marginLeft: 8,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  dateField: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 10,
+    height: 40,
+    paddingHorizontal: 10,
+  },
+  dateText: {
+    flex: 1,
+    fontSize: 12,
+    marginLeft: 6,
+  },
+  influencerBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 12,
+  },
+  influencerBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  emptyCard: {
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 28,
+    padding: 32,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  orderCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 12,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 4,
+  },
+  cardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  influencerTag: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  influencerTagText: {
+    color: '#92400E',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  counterparty: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  statusChip: {
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  statusChipText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  cardBottomRow: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  metaLabel: {
+    fontSize: 11,
+    marginBottom: 2,
+  },
+  amountText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  paidPill: {
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  paidPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
 });
