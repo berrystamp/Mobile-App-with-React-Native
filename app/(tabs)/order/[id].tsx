@@ -1,6 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -181,7 +180,7 @@ function Btn({
   );
 }
 
-export default function OrderDetailScreen() {
+function OrderDetailScreen() {
   const isDark = useColorScheme() === 'dark';
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -381,6 +380,7 @@ export default function OrderDetailScreen() {
   const handleUploadDesignerDeliverable = async () => {
     if (!order?.id || busy || uploadingDeliverable) return;
     try {
+      const ImagePicker = require('expo-image-picker') as typeof import('expo-image-picker');
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
         showAlert({
@@ -795,7 +795,7 @@ export default function OrderDetailScreen() {
               <View style={{ marginTop: 14 }}>
                 <Text style={{ color: theme.text, fontWeight: '700', marginBottom: 8 }}>Mockups</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  {(latestDesign?.mocks || []).map((m: any, i: number) => (
+                  {(Array.isArray(latestDesign?.mocks) ? latestDesign.mocks : []).map((m: any, i: number) => (
                     <TouchableOpacity key={String(m?.id ?? i)} onPress={() => setViewImage(m?.image?.url)}>
                       <Image source={{ uri: m?.image?.url }} style={[styles.thumb, { backgroundColor: theme.input }]} contentFit="cover" />
                     </TouchableOpacity>
@@ -849,7 +849,7 @@ export default function OrderDetailScreen() {
                     <View style={{ marginTop: 12 }}>
                       <Text style={{ color: theme.text, fontWeight: '700', marginBottom: 8 }}>Mockups</Text>
                       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                        {(design?.mocks || []).map((m: any, i: number) => (
+                        {(Array.isArray(design?.mocks) ? design.mocks : []).map((m: any, i: number) => (
                           <TouchableOpacity key={String(m?.id ?? i)} onPress={() => setViewImage(m?.image?.url)}>
                             <Image source={{ uri: m?.image?.url }} style={[styles.thumb, { backgroundColor: theme.input }]} contentFit="cover" />
                           </TouchableOpacity>
@@ -1126,6 +1126,62 @@ export default function OrderDetailScreen() {
       </BottomSheetModal>
     </SafeAreaView>
     </ThemeCtx.Provider>
+  );
+}
+
+class OrderPageErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected error loading order.' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#FFFFFF' }}>
+          <Ionicons name="alert-circle-outline" size={48} color="#E5484D" />
+          <Text style={{ fontSize: 17, fontWeight: '700', marginTop: 12, color: '#111827', textAlign: 'center' }}>
+            Unable to display order page
+          </Text>
+          <Text style={{ fontSize: 13, color: '#6B7280', marginTop: 6, textAlign: 'center' }}>
+            {this.state.message}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 12, marginTop: 20 }}>
+            <TouchableOpacity
+              onPress={() => {
+                if (router.canGoBack()) router.back();
+                else router.replace('/(tabs)/manage-order');
+              }}
+              style={{ borderWidth: 1, borderColor: '#4D44B5', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12 }}
+            >
+              <Text style={{ color: '#4D44B5', fontWeight: '700' }}>Go Back</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => this.setState({ hasError: false, message: '' })}
+              style={{ backgroundColor: '#4D44B5', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 12 }}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function OrderDetailRoute() {
+  return (
+    <OrderPageErrorBoundary>
+      <OrderDetailScreen />
+    </OrderPageErrorBoundary>
   );
 }
 
