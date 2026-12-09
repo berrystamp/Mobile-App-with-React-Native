@@ -2213,7 +2213,7 @@ class ApiService {
         totalCancelledOrders,
         totalOrders,
         totalReviews: Number(body?.totalReviews ?? body?.reviews ?? 0),
-        totalEarnings: Number(body?.totalEarnings ?? body?.earnings ?? 0),
+        totalEarnings: Number(body?.totalEarnings ?? body?.overallEarnings ?? body?.earnings ?? 0),
         jobSuccessPercentage: Number(body?.jobSuccessPercentage ?? body?.jobSuccess ?? 0),
         rating: {
           ...(body?.rating || {}),

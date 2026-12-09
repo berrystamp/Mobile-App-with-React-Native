@@ -49,6 +49,7 @@ export default function TabsLayout() {
       !isCustomer ||
       HIDE_HEADER_ROUTES.includes(pathname) ||
       pathname.startsWith('/sp-') ||
+      pathname.startsWith('/custom-design/') ||
       pathname.startsWith('/order/'),
     [isCustomer, pathname],
   );
@@ -57,6 +58,7 @@ export default function TabsLayout() {
     () =>
       HIDE_NAV_ROUTES.includes(pathname) ||
       pathname.startsWith('/order/') ||
+      pathname.startsWith('/custom-design/') ||
       pathname.startsWith('/sp-'),
     [pathname],
   );
@@ -109,6 +111,7 @@ export default function TabsLayout() {
           <Stack.Screen name="shop-reviews" />
           <Stack.Screen name="shop-follows" />
           <Stack.Screen name="custom-design" />
+          <Stack.Screen name="custom-design/[id]" />
           <Stack.Screen name="create-custom-design" />
           <Stack.Screen name="SelectDesignForScreen" />
           <Stack.Screen name="SelectDesignThemeScreen" />

@@ -1924,17 +1924,14 @@ export default function ChatScreen() {
               )}
             </ScrollView>
 
-            {selectedOrderDetail?.id ? (
+            <View className="mt-4">
               <TouchableOpacity
-                className="mt-3 items-center py-2"
-                onPress={() => {
-                  setShowOrderDetails(false);
-                  router.push({ pathname: "/order/[id]", params: { id: String(selectedOrderDetail.id) } });
-                }}
+                className="items-center rounded-full bg-[#3E2F8A] py-3"
+                onPress={() => setShowOrderDetails(false)}
               >
-                <Text className="text-[13px] font-semibold text-[#4A3298]">Open full order page</Text>
+                <Text className="text-[14px] font-semibold text-white">Okay</Text>
               </TouchableOpacity>
-            ) : null}
+            </View>
 
             {selectedOrderDetail && isProvider && isReviewStatus(selectedOrderDetail.orderStatus) && (
               <View className="mt-4 flex-row gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">

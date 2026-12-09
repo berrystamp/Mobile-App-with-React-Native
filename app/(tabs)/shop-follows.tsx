@@ -105,7 +105,7 @@ export default function ShopFollowsScreen() {
             );
             return (
               <View key={`${id}-${index}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 }}>
-                <Image source={{ uri: avatar || FALLBACK_AVATAR }} style={{ width: 48, height: 48, borderRadius: 24 }} />
+                <Image source={avatar ? { uri: avatar } : FALLBACK_AVATAR} style={{ width: 48, height: 48, borderRadius: 24 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: theme.text, fontSize: 16, fontWeight: '600' }}>{toDisplayName(item?.profile || item)}</Text>
                   <Text style={{ color: theme.muted, fontSize: 13 }}>Designer account</Text>

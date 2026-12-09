@@ -1,7 +1,7 @@
 {
   "name": "mobile-app-with-react-native",
   "main": "expo-router/entry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "metro": {
     "config": "metro.config.js"
   },

@@ -8,6 +8,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -214,6 +215,7 @@ function OrderDetailScreen() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [disputeType, setDisputeType] = useState<string>(DISPUTE_TYPES[0].value);
   const [disputeComment, setDisputeComment] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
   const theme = useMemo(
@@ -307,6 +309,15 @@ function OrderDetailScreen() {
     const timer = setInterval(loadMessages, 10000);
     return () => clearInterval(timer);
   }, [loadMessages]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([loadOrder(true), loadMessages(), loadDesigns()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadOrder, loadMessages, loadDesigns]);
 
   const deadline = useMemo(() => getDeadline(order), [order]);
   const hideCountdown = ['COMPLETED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes(status);
@@ -516,6 +527,7 @@ function OrderDetailScreen() {
   };
 
   const handleSend = async () => {
+    if (status === 'COMPLETED') return;
     const content = draft.trim();
     if (!content || sending || !order?.id) return;
     if (!recipientId) {
@@ -672,29 +684,7 @@ function OrderDetailScreen() {
     if (status === 'REJECTED') return <Info text="Designer: Order rejected" />;
     if (status === 'COMPLETED') return <Info text="Designer: Order completed" />;
     if (status === 'AWAITING_CONFIRMATION') return <Info text="Waiting for customer to accept order" />;
-    if (designsLoading) return <ActivityIndicator color={theme.accent} />;
-    if (designs.length > 0) {
-      return (
-        <View style={{ gap: 10 }}>
-          <Btn
-            label="Upload Review"
-            kind="secondary"
-            icon="cloud-upload-outline"
-            loading={busy === 'upload-design' || uploadingDeliverable}
-            onPress={handleUploadDesignerDeliverable}
-          />
-          <Btn label="Mark as Complete" loading={busy === 'deliver'} onPress={handleProviderDeliver} />
-        </View>
-      );
-    }
-    return (
-      <Btn
-        label="Deliver Order (Upload Design)"
-        icon="cloud-upload-outline"
-        loading={busy === 'upload-design' || uploadingDeliverable}
-        onPress={handleUploadDesignerDeliverable}
-      />
-    );
+    return <Btn label="Mark as Complete" loading={busy === 'deliver'} onPress={handleProviderDeliver} />;
   };
 
   const renderDesignSection = () => {
@@ -866,68 +856,80 @@ function OrderDetailScreen() {
     );
   };
 
-  const renderChat = () => (
-    <Card>
-      <View style={styles.sectionHead}>
-        <Text style={[styles.sectionTitle, { color: theme.text }]}>Chat Room</Text>
-        <Text style={{ color: theme.sub, fontSize: 12 }}>{counterpartName || ''}</Text>
-      </View>
-      <View style={{ maxHeight: 320, minHeight: 80 }}>
-        <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false}>
-          {messages.length === 0 ? (
-            <Text style={{ color: theme.sub, textAlign: 'center', paddingVertical: 18 }}>No messages yet.</Text>
-          ) : (
-            messages.map((m: any) => {
-              const mine = m.author === 'me';
-              const imageUri: string | undefined =
-                m.imageUrl ||
-                (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(m.text || '')) && String(m.text).startsWith('http') ? m.text : undefined);
-              return (
-                <View key={String(m.id)} style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 8 }}>
-                  <View
-                    style={{
-                      maxWidth: '82%',
-                      borderRadius: 14,
-                      padding: 10,
-                      backgroundColor: mine ? theme.accent : theme.input,
-                    }}
-                  >
-                    {imageUri ? (
-                      <TouchableOpacity onPress={() => setViewImage(imageUri)}>
-                        <Image source={{ uri: imageUri }} style={{ width: 160, height: 160, borderRadius: 8 }} contentFit="cover" />
-                      </TouchableOpacity>
-                    ) : (
-                      <Text style={{ color: mine ? '#fff' : theme.text, fontSize: 14 }}>{m.text}</Text>
-                    )}
-                    <Text style={{ color: mine ? '#ffffffaa' : theme.sub, fontSize: 10, marginTop: 4, textAlign: 'right' }}>
-                      {m.createdAtLabel}
-                    </Text>
+  const renderChat = () => {
+    const isChatDisabled = status === 'COMPLETED';
+    return (
+      <Card>
+        <View style={styles.sectionHead}>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>Chat Room</Text>
+          <Text style={{ color: theme.sub, fontSize: 12 }}>{counterpartName || ''}</Text>
+        </View>
+        <View style={{ maxHeight: 320, minHeight: 80 }}>
+          <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false}>
+            {messages.length === 0 ? (
+              <Text style={{ color: theme.sub, textAlign: 'center', paddingVertical: 18 }}>No messages yet.</Text>
+            ) : (
+              messages.map((m: any) => {
+                const mine = m.author === 'me';
+                const imageUri: string | undefined =
+                  m.imageUrl ||
+                  (/\.(png|jpe?g|webp|gif)(\?|$)/i.test(String(m.text || '')) && String(m.text).startsWith('http') ? m.text : undefined);
+                return (
+                  <View key={String(m.id)} style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 8 }}>
+                    <View
+                      style={{
+                        maxWidth: '82%',
+                        borderRadius: 14,
+                        padding: 10,
+                        backgroundColor: mine ? theme.accent : theme.input,
+                      }}
+                    >
+                      {imageUri ? (
+                        <TouchableOpacity onPress={() => setViewImage(imageUri)}>
+                          <Image source={{ uri: imageUri }} style={{ width: 160, height: 160, borderRadius: 8 }} contentFit="cover" />
+                        </TouchableOpacity>
+                      ) : (
+                        <Text style={{ color: mine ? '#fff' : theme.text, fontSize: 14 }}>{m.text}</Text>
+                      )}
+                      <Text style={{ color: mine ? '#ffffffaa' : theme.sub, fontSize: 10, marginTop: 4, textAlign: 'right' }}>
+                        {m.createdAtLabel}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              );
-            })
-          )}
-        </ScrollView>
-      </View>
-      <View style={[styles.chatInputRow, { backgroundColor: theme.input }]}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Type a message..."
-          placeholderTextColor={theme.sub}
-          style={{ flex: 1, color: theme.text, paddingVertical: 8, maxHeight: 90 }}
-          multiline
-          onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
-        />
-        <TouchableOpacity onPress={handleSend} disabled={sending || !draft.trim()} style={{ padding: 6, opacity: sending || !draft.trim() ? 0.4 : 1 }}>
-          {sending ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="send" size={20} color={theme.accent} />}
-        </TouchableOpacity>
-      </View>
-    </Card>
-  );
+                );
+              })
+            )}
+          </ScrollView>
+        </View>
+        {isChatDisabled ? (
+          <View style={[styles.chatInputRow, { backgroundColor: theme.input, opacity: 0.7, paddingVertical: 12 }]}>
+            <Ionicons name="lock-closed-outline" size={16} color={theme.sub} style={{ marginRight: 8 }} />
+            <Text style={{ color: theme.sub, fontSize: 13, flex: 1 }}>
+              Chat is disabled because this order has been completed.
+            </Text>
+          </View>
+        ) : (
+          <View style={[styles.chatInputRow, { backgroundColor: theme.input }]}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Type a message..."
+              placeholderTextColor={theme.sub}
+              style={{ flex: 1, color: theme.text, paddingVertical: 8, maxHeight: 90 }}
+              multiline
+              onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
+            />
+            <TouchableOpacity onPress={handleSend} disabled={sending || !draft.trim()} style={{ padding: 6, opacity: sending || !draft.trim() ? 0.4 : 1 }}>
+              {sending ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="send" size={20} color={theme.accent} />}
+            </TouchableOpacity>
+          </View>
+        )}
+      </Card>
+    );
+  };
 
   const canTerminate = isCustomer && (status === 'REVIEW' || status === 'ACTIVE');
-  const showAutograph = isCustomer && status === 'COMPLETED' && order?.paid;
+  const showAutograph = isCustomer && isPrint && status === 'COMPLETED' && order?.paid;
 
   return (
     <ThemeCtx.Provider value={theme}>
@@ -951,6 +953,7 @@ function OrderDetailScreen() {
           ref={scrollRef}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} />}
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 20) + 32,
@@ -1117,7 +1120,14 @@ function OrderDetailScreen() {
               label="Rate Now"
               onPress={() => {
                 setApprovedOpen(false);
-                router.push({ pathname: '/shop-reviews', params: { profileId: String(providerProfile?.id ?? '') } });
+                router.push({
+                  pathname: '/shop-reviews',
+                  params: {
+                    profileId: String(providerProfile?.id ?? ''),
+                    canRate: '1',
+                    providerName: String(providerProfile?.name ?? (isPrint ? 'Printer' : 'Designer')),
+                  },
+                });
               }}
             />
             <Btn label="Back to Home" kind="secondary" onPress={() => { setApprovedOpen(false); router.replace('/(tabs)'); }} />

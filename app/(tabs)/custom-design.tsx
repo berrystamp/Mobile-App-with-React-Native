@@ -1,3 +1,5 @@
+import { useAppAlert } from '@/components/common/AppAlert';
+import BottomSheetModal from '@/components/common/BottomSheetModal';
 import { formatNaira } from '@/lib/currency';
 import ApiService from '@/services/apiClient';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,9 +25,12 @@ export default function CustomDesignHubScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const isDark = useColorScheme() === 'dark';
+  const { show: showAlert, element: alertElement } = useAppAlert();
   const [designs, setDesigns] = useState<any[]>(cachedCustomDesigns || []);
   const [loading, setLoading] = useState(!cachedCustomDesigns);
   const [refreshing, setRefreshing] = useState(false);
+  const [menuDesign, setMenuDesign] = useState<any>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const bg = isDark ? '#121212' : '#F8F8FB';
   const surface = isDark ? '#1E1E1E' : '#FFFFFF';
@@ -59,8 +64,31 @@ export default function CustomDesignHubScreen() {
     loadDesigns(true);
   }, [loadDesigns]);
 
+  const handleDeleteDesign = async (item: any) => {
+    if (!item?.id) return;
+    const idStr = String(item.id);
+    setMenuDesign(null);
+    setDeletingId(idStr);
+    try {
+      await ApiService.deleteCustomerCustomDesign(item.id);
+      const next = designs.filter((d) => String(d?.id) !== idStr);
+      cachedCustomDesigns = next;
+      setDesigns(next);
+      showAlert({ type: 'success', title: 'Design deleted', message: 'Your custom design was deleted.' });
+    } catch (err: any) {
+      showAlert({
+        type: 'error',
+        title: 'Delete failed',
+        message: err?.response?.data?.responseMessage || err?.message || 'Could not delete design.',
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: bg }}>
+      {alertElement}
       {/* Header */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 }}>
         <Text style={{ fontSize: 22, fontWeight: '800', color: text }}>Custom Designs</Text>
@@ -124,16 +152,14 @@ export default function CustomDesignHubScreen() {
             return (
               <TouchableOpacity
                 onPress={() => {
-                  if (item?.orderId && !item?.mocks?.length) {
-                    router.push(`/order/${item.orderId}`);
-                  } else {
-                    router.push({ pathname: '/products', params: { designId: String(item.id) } });
+                  if (item?.id) {
+                    router.push({ pathname: '/custom-design/[id]' as any, params: { id: String(item.id) } });
                   }
                 }}
                 style={{ flex: 1, backgroundColor: surface, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: border }}
                 activeOpacity={0.85}
               >
-                <View style={{ height: 140, backgroundColor: isDark ? '#2A2A2A' : '#F2F0FB', alignItems: 'center', justifyContent: 'center' }}>
+                <View style={{ height: 140, backgroundColor: isDark ? '#2A2A2A' : '#F2F0FB', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
                   {imageUrl ? (
                     <Image source={{ uri: imageUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" cachePolicy="memory-disk" transition={150} />
                   ) : (
@@ -143,6 +169,30 @@ export default function CustomDesignHubScreen() {
                       contentFit="contain"
                     />
                   )}
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      setMenuDesign(item);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{
+                      position: 'absolute',
+                      top: 8,
+                      right: 8,
+                      width: 28,
+                      height: 28,
+                      borderRadius: 14,
+                      backgroundColor: 'rgba(0,0,0,0.55)',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {deletingId === String(item?.id) ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Ionicons name="ellipsis-vertical" size={15} color="#FFFFFF" />
+                    )}
+                  </TouchableOpacity>
                 </View>
                 <View style={{ padding: 10 }}>
                   <Text style={{ fontSize: 13, fontWeight: '600', color: text, marginBottom: 3 }} numberOfLines={1}>
@@ -163,6 +213,32 @@ export default function CustomDesignHubScreen() {
           }}
         />
       )}
+
+      <BottomSheetModal visible={Boolean(menuDesign)} onClose={() => setMenuDesign(null)}>
+        <Text style={{ fontSize: 16, fontWeight: '700', color: text, marginBottom: 12 }} numberOfLines={1}>
+          {menuDesign?.name || menuDesign?.title || 'Custom Design'}
+        </Text>
+        <TouchableOpacity
+          onPress={() => {
+            const target = menuDesign;
+            setMenuDesign(null);
+            if (target?.id) {
+              router.push({ pathname: '/custom-design/[id]' as any, params: { id: String(target.id), openPrint: '1' } });
+            }
+          }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: border }}
+        >
+          <Ionicons name="print-outline" size={20} color={text} />
+          <Text style={{ fontSize: 15, fontWeight: '600', color: text }}>Print Design</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => handleDeleteDesign(menuDesign)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 }}
+        >
+          <Ionicons name="trash-outline" size={20} color="#E5484D" />
+          <Text style={{ fontSize: 15, fontWeight: '600', color: '#E5484D' }}>Delete Design</Text>
+        </TouchableOpacity>
+      </BottomSheetModal>
     </SafeAreaView>
   );
 }

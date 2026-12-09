@@ -358,8 +358,8 @@ export default function SelectPrinterScreen() {
         colour: item.colour || "",
         quantity: Number(item.quantity) || 1,
         size: item.size || "",
-        mockItemId: Number(item.mockId),
-        customDesign: false,
+        mockItemId: Number(item.mockId || 0),
+        customDesign: Boolean((item as any).customDesign),
         sourceOfItem: hasOwnItem ? "From Customer" : "From Printer",
         ...(Number.isFinite(parsedBudget) && parsedBudget > 0
           ? { estimatedAmount: parsedBudget }

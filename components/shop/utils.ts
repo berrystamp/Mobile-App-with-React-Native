@@ -9,10 +9,8 @@ import type { User } from "@/types";
 import type { CollectionItem, GalleryItem, ReviewItem, ShopData } from "./types";
 
 const API_ORIGIN = "https://berrystamp-backend-production.up.railway.app";
-export const FALLBACK_COVER =
-  "https://images.unsplash.com/photo-1511795409834-ef04bbd61622?w=1200";
-export const FALLBACK_AVATAR =
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=300";
+export const FALLBACK_COVER = require("@/assets/splash-dark.png");
+export const FALLBACK_AVATAR = require("@/assets/logo01.png");
 
 export const toAbsoluteImage = (path?: string) => {
   if (!path || path === "string") return "";

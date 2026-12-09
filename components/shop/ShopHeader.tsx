@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import { Image, Text, TouchableOpacity, View } from 'react-native';
 
 import type { ShopProfile } from './types';
-import { FALLBACK_AVATAR, FALLBACK_COVER, toCountLabel } from './utils';
+import { toCountLabel } from './utils';
 
 export function ShopHeader({
   profile,
@@ -40,7 +41,22 @@ export function ShopHeader({
   return (
     <>
       <View style={{ height: 200, position: 'relative' }}>
-        <Image source={{ uri: profile.cover || FALLBACK_COVER }} style={{ width: '100%', height: '100%' }} />
+        {profile.cover ? (
+          <Image source={{ uri: profile.cover }} style={{ width: '100%', height: '100%' }} />
+        ) : (
+          <LinearGradient
+            colors={['#2E2178', '#4A34A7', '#7C66E6']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Image
+              source={require('@/assets/logo02.png')}
+              style={{ width: 120, height: 48, opacity: 0.9 }}
+              resizeMode="contain"
+            />
+          </LinearGradient>
+        )}
         <View style={{ position: 'absolute', top: 52, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' }}>
           <TouchableOpacity onPress={onBack} style={iconBtn}>
             <Ionicons name="arrow-back" size={20} color="#fff" />
@@ -55,7 +71,13 @@ export function ShopHeader({
         </View>
       </View>
 
-      <Image source={{ uri: profile.avatar || FALLBACK_AVATAR }} style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff' }} />
+      {profile.avatar ? (
+        <Image source={{ uri: profile.avatar }} style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff' }} />
+      ) : (
+        <View style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff', backgroundColor: '#EDE9FE', alignItems: 'center', justifyContent: 'center' }}>
+          <Image source={require('@/assets/logo01.png')} style={{ width: 42, height: 42 }} resizeMode="contain" />
+        </View>
+      )}
 
       <View style={{ marginTop: 10, paddingHorizontal: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text style={{ color: textColor, fontSize: 24, fontWeight: '700', flex: 1 }}>{profile.username}</Text>

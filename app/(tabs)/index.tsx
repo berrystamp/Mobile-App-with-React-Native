@@ -380,8 +380,15 @@ export default function HomeScreen() {
 
   // ── Insight values — prefer real API data, fall back to profile nested data ─
   const insight = profileInsight || activeProfile?.insight || {};
-  const walletBalance = Number(wallet?.balance ?? wallet?.amount ?? 0);
-  const totalEarnings = Number(insight.totalEarnings ?? activeProfile?.insight?.totalEarnings ?? walletBalance ?? 0);
+  const walletBalance = Number(wallet?.balance ?? wallet?.amount ?? wallet?.availableBalance ?? 0);
+  const insightTotalEarnings = Number(
+    insight.totalEarnings ??
+      insight.overallEarnings ??
+      insight.earnings ??
+      activeProfile?.insight?.totalEarnings ??
+      0,
+  );
+  const totalEarnings = insightTotalEarnings > 0 ? insightTotalEarnings : walletBalance;
   const rating = Number(insight.rating?.avgStars ?? insight.avgRating ?? 0);
   const followers = Number(insight.totalFollowers ?? 0);
   const following = Number(insight.totalFollowing ?? 0);
@@ -708,7 +715,7 @@ export default function HomeScreen() {
           <View style={styles.profileStatsRow}>
             <View style={styles.profileStatItem}>
               <Text style={styles.profileStatValue}>
-                {showBalance ? formatNaira(totalEarnings || walletBalance) : "****"}
+                {showBalance ? formatNaira(totalEarnings) : "****"}
               </Text>
               <Text style={styles.profileStatLabel}>Earnings</Text>
             </View>
@@ -803,8 +810,8 @@ export default function HomeScreen() {
           <MetricBox
             icon="wallet-outline"
             color="#27AE60"
-            value={showBalance ? formatNaira(Number(totalEarnings || 0)) : "****"}
-            label="Overall Earning"
+            value={showBalance ? formatNaira(totalEarnings) : "****"}
+            label="Overall Earnings"
             theme={theme}
           />
           <MetricBox
