@@ -10,7 +10,7 @@ import {
   normalizeDesignListResponse,
   STANDARD_SIZES,
 } from '@/lib/designs';
-import { SearchFilters, addSearchHistory, getSearchFilters } from "@/lib/localStorage";
+import { SearchFilters, addSearchHistory, getSearchFilters, toggleCachedLikedDesignId } from "@/lib/localStorage";
 import { resourceShareUrl, shareResourceLink } from "@/lib/sharing";
 import ApiService from "@/services/apiClient";
 import { Design, Mock } from "@/types";
@@ -334,8 +334,10 @@ function ProductDetailScreen({
   }, [design.id, design.designerId]);
 
   const handleFavorite = async () => {
-    setIsFavorite((prev) => !prev);
-    try { await ApiService.toggleFavorite(String(design.id)); } catch { setIsFavorite((prev) => !prev); }
+    const nextLiked = !isFavorite;
+    setIsFavorite(nextLiked);
+    void toggleCachedLikedDesignId(design.id, nextLiked, design);
+    try { await ApiService.toggleFavorite(String(design.id)); } catch { setIsFavorite(!nextLiked); void toggleCachedLikedDesignId(design.id, !nextLiked, design); }
   };
 
   const handleAddToCart = async (printNow = false) => {
@@ -872,8 +874,11 @@ export default function ProductsScreen() {
   }, [loadProducts, searchQuery, filters]);
 
   const handleFavorite = async (id: number) => {
-    setProducts((prev) => prev.map((d) => (d.id === id ? { ...d, liked: !d.liked } : d)));
-    try { await ApiService.toggleFavorite(String(id)); } catch { setProducts((prev) => prev.map((d) => (d.id === id ? { ...d, liked: !d.liked } : d))); }
+    const target = products.find((d) => d.id === id);
+    const nextLiked = target ? !target.liked : true;
+    setProducts((prev) => prev.map((d) => (d.id === id ? { ...d, liked: nextLiked } : d)));
+    void toggleCachedLikedDesignId(id, nextLiked, target);
+    try { await ApiService.toggleFavorite(String(id)); } catch { setProducts((prev) => prev.map((d) => (d.id === id ? { ...d, liked: !nextLiked } : d))); void toggleCachedLikedDesignId(id, !nextLiked, target); }
   };
 
   const handleCartAdded = () => {};

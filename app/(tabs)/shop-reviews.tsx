@@ -4,7 +4,9 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -148,14 +150,32 @@ export default function ShopReviewsScreen() {
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16 }}>
           {reviews.map((item: any, index) => {
-            const author = toDisplayName(item?.ratingUser || item?.profile || item?.user || item?.author || {});
+            const reviewer =
+              item?.ratingUser ||
+              item?.reviewer ||
+              item?.customer ||
+              item?.fromProfile ||
+              item?.profile ||
+              item?.user ||
+              item?.author ||
+              {};
+            const author = toDisplayName(reviewer);
             const reviewText = String(item?.comment || item?.review || item?.message || '');
-            const stars = Number(item?.stars || item?.rating || item?.rate || item?.service || 0);
+            const avgCriteria =
+              item?.service || item?.deliveryTime || item?.communication || item?.recommendation
+                ? [item?.service, item?.deliveryTime, item?.communication, item?.recommendation]
+                    .map((n) => Number(n))
+                    .filter((n) => Number.isFinite(n) && n > 0)
+                : [];
+            const computedAvg =
+              avgCriteria.length > 0
+                ? avgCriteria.reduce((sum, n) => sum + n, 0) / avgCriteria.length
+                : 0;
+            const stars = Number(item?.stars || item?.rating || item?.rate || item?.avgRating || computedAvg || 0);
             const avatar = toAbsoluteImage(
-              item?.ratingUser?.profileImage?.url ||
-                item?.ratingUser?.profilePic ||
-                item?.profile?.profilePicturePath ||
-                item?.user?.profilePicturePath ||
+              reviewer?.profileImage?.url ||
+                reviewer?.profilePic ||
+                reviewer?.profilePicturePath ||
                 item?.avatar,
             );
 
@@ -175,59 +195,64 @@ export default function ShopReviewsScreen() {
       )}
 
       <Modal visible={rateModalOpen} transparent animationType="slide" onRequestClose={() => setRateModalOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}>
-          <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 34 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
-                Rate {providerName || 'Provider'}
-              </Text>
-              <TouchableOpacity onPress={() => setRateModalOpen(false)}>
-                <Ionicons name="close" size={22} color={theme.muted} />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}
+        >
+          <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 34, maxHeight: '88%' }}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
+                  Rate {providerName || 'Provider'}
+                </Text>
+                <TouchableOpacity onPress={() => setRateModalOpen(false)}>
+                  <Ionicons name="close" size={22} color={theme.muted} />
+                </TouchableOpacity>
+              </View>
+
+              <StarPicker label="Service quality" value={service} onChange={setService} textColor={theme.text} mutedColor={theme.muted} />
+              <StarPicker label="Delivery time" value={deliveryTime} onChange={setDeliveryTime} textColor={theme.text} mutedColor={theme.muted} />
+              <StarPicker label="Communication" value={communication} onChange={setCommunication} textColor={theme.text} mutedColor={theme.muted} />
+              <StarPicker label="Recommendation" value={recommendation} onChange={setRecommendation} textColor={theme.text} mutedColor={theme.muted} />
+
+              <TextInput
+                value={comment}
+                onChangeText={setComment}
+                placeholder="Write your review..."
+                placeholderTextColor={theme.muted}
+                multiline
+                style={{
+                  backgroundColor: theme.input,
+                  color: theme.text,
+                  borderRadius: 12,
+                  padding: 12,
+                  height: 96,
+                  textAlignVertical: 'top',
+                  marginTop: 12,
+                  marginBottom: 16,
+                }}
+              />
+
+              <TouchableOpacity
+                onPress={handleSubmitRating}
+                disabled={submitting}
+                style={{
+                  backgroundColor: theme.primary,
+                  borderRadius: 24,
+                  paddingVertical: 14,
+                  alignItems: 'center',
+                  opacity: submitting ? 0.7 : 1,
+                }}
+              >
+                {submitting ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>Submit Review</Text>
+                )}
               </TouchableOpacity>
-            </View>
-
-            <StarPicker label="Service quality" value={service} onChange={setService} textColor={theme.text} mutedColor={theme.muted} />
-            <StarPicker label="Delivery time" value={deliveryTime} onChange={setDeliveryTime} textColor={theme.text} mutedColor={theme.muted} />
-            <StarPicker label="Communication" value={communication} onChange={setCommunication} textColor={theme.text} mutedColor={theme.muted} />
-            <StarPicker label="Recommendation" value={recommendation} onChange={setRecommendation} textColor={theme.text} mutedColor={theme.muted} />
-
-            <TextInput
-              value={comment}
-              onChangeText={setComment}
-              placeholder="Write your review..."
-              placeholderTextColor={theme.muted}
-              multiline
-              style={{
-                backgroundColor: theme.input,
-                color: theme.text,
-                borderRadius: 12,
-                padding: 12,
-                height: 96,
-                textAlignVertical: 'top',
-                marginTop: 12,
-                marginBottom: 16,
-              }}
-            />
-
-            <TouchableOpacity
-              onPress={handleSubmitRating}
-              disabled={submitting}
-              style={{
-                backgroundColor: theme.primary,
-                borderRadius: 24,
-                paddingVertical: 14,
-                alignItems: 'center',
-                opacity: submitting ? 0.7 : 1,
-              }}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>Submit Review</Text>
-              )}
-            </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

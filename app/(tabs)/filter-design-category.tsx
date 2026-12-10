@@ -1,6 +1,10 @@
-import { defaultSearchFilters, getSearchFilters, setSearchFilters } from '@/lib/localStorage';
-import { normalizeDesignListResponse, STANDARD_DESIGN_CATEGORIES } from '@/lib/designs';
-import ApiService from '@/services/apiClient';
+import {
+  defaultSearchFilters,
+  getCachedCategories,
+  getSearchFilters,
+  setSearchFilters,
+} from '@/lib/localStorage';
+import { syncCategoriesInBackground } from '@/lib/syncCache';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -10,7 +14,7 @@ export default function FilterProductCategoryScreen() {
   const router = useRouter();
   const isDark = useColorScheme() === 'dark';
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState<string[]>(STANDARD_DESIGN_CATEGORIES);
+  const [items, setItems] = useState<string[]>([]);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
 
   const theme = useMemo(
@@ -25,19 +29,30 @@ export default function FilterProductCategoryScreen() {
   );
 
   useEffect(() => {
+    let active = true;
     const loadState = async () => {
-      const [filters, designResponse] = await Promise.all([
+      const [filters, cached] = await Promise.all([
         getSearchFilters(),
-        ApiService.getDesigns({ size: 40 }).catch(() => null),
+        getCachedCategories(),
       ]);
-      const designs = normalizeDesignListResponse(designResponse);
+      if (!active) return;
       setSelectedItems(filters.designCategories || []);
-      const extra = Array.from(new Set(designs.flatMap((design) => design.categories || []).filter(Boolean)))
-        .filter((val) => !STANDARD_DESIGN_CATEGORIES.some((std) => std.toLowerCase() === String(val).toLowerCase()));
-      setItems([...STANDARD_DESIGN_CATEGORIES, ...extra]);
+      if (cached.designCategories.length) {
+        setItems(cached.designCategories);
+      }
+      syncCategoriesInBackground()
+        .then((fresh) => {
+          if (active && fresh.designCategories.length) {
+            setItems(fresh.designCategories);
+          }
+        })
+        .catch(() => {});
     };
 
     loadState().catch((error) => console.error('Failed to load design categories', error));
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleItem = (item: string) => {

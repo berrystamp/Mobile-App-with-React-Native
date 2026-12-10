@@ -1,4 +1,6 @@
 import { extractArtistsFromDesigns, normalizeDesignListResponse } from '@/lib/designs';
+import { getCachedLikedDesignIds, toggleCachedLikedDesignId } from '@/lib/localStorage';
+import { syncCategoriesInBackground, syncFavoritesInBackground } from '@/lib/syncCache';
 import ApiService from '@/services/apiClient';
 import { Artist, Design } from '@/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -69,15 +71,20 @@ export function useHomeData(enabled: boolean = true) {
       }
       setError(null);
 
-      const [artistsRes, recentRes, featuredRes, designerProfilesRes] = await Promise.all([
+      const [artistsRes, recentRes, featuredRes, designerProfilesRes, cachedLikedIds] = await Promise.all([
         ApiService.getTopArtists(80),
         ApiService.getRecentDesigns(10),
         ApiService.getFeaturedDesigns(10),
         ApiService.getPublicProfiles('DESIGNER', 0, 120).catch(() => null),
+        getCachedLikedDesignIds(),
       ]);
+      const likedSet = new Set(cachedLikedIds);
+      const applyLiked = (list: Design[]) =>
+        list.map((d) => ({ ...d, liked: Boolean(d.liked || likedSet.has(d.id)) }));
+
       const artistSourceDesigns = normalizeDesignListResponse(artistsRes);
-      const recent = normalizeDesignListResponse(recentRes);
-      const featured = normalizeDesignListResponse(featuredRes);
+      const recent = applyLiked(normalizeDesignListResponse(recentRes));
+      const featured = applyLiked(normalizeDesignListResponse(featuredRes));
       const profileList =
         designerProfilesRes?.responseBody?.content ||
         designerProfilesRes?.content ||
@@ -124,6 +131,16 @@ export function useHomeData(enabled: boolean = true) {
       setTopArtists(topArtistsByUploads);
       setRecentDesigns(recent);
       setFeaturedDesigns(featured);
+
+      // Sync categories & likes in background
+      syncCategoriesInBackground().catch(() => {});
+      syncFavoritesInBackground()
+        .then((favs) => {
+          const favIds = new Set(favs.map((f) => f.id));
+          setRecentDesigns((prev) => prev.map((d) => ({ ...d, liked: favIds.has(d.id) })));
+          setFeaturedDesigns((prev) => prev.map((d) => ({ ...d, liked: favIds.has(d.id) })));
+        })
+        .catch(() => {});
     } catch (err: any) {
       console.error('Error fetching home data:', err);
       if (!memoryHomeCache) {
@@ -138,6 +155,8 @@ export function useHomeData(enabled: boolean = true) {
   const toggleFavorite = useCallback(async (designId: number) => {
     const originalRecent = [...recentDesigns];
     const originalFeatured = [...featuredDesigns];
+    const target = [...recentDesigns, ...featuredDesigns].find((d) => d.id === designId);
+    const nextLiked = target ? !target.liked : true;
 
     const updateList = (list: Design[]) =>
       list.map((design) =>
@@ -152,6 +171,7 @@ export function useHomeData(enabled: boolean = true) {
 
     setRecentDesigns((prev) => updateList(prev));
     setFeaturedDesigns((prev) => updateList(prev));
+    void toggleCachedLikedDesignId(designId, nextLiked, target);
 
     try {
       await ApiService.toggleFavorite(String(designId));
@@ -159,6 +179,7 @@ export function useHomeData(enabled: boolean = true) {
       console.error('Error toggling favorite:', err);
       setRecentDesigns(originalRecent);
       setFeaturedDesigns(originalFeatured);
+      void toggleCachedLikedDesignId(designId, !nextLiked, target);
     }
   }, [recentDesigns, featuredDesigns]);
 

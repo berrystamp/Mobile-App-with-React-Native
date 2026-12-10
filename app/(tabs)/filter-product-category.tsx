@@ -1,6 +1,10 @@
-import { defaultSearchFilters, getSearchFilters, setSearchFilters } from '@/lib/localStorage';
-import { normalizeDesignListResponse, STANDARD_PRODUCT_CATEGORIES } from '@/lib/designs';
-import ApiService from '@/services/apiClient';
+import {
+  defaultSearchFilters,
+  getCachedCategories,
+  getSearchFilters,
+  setSearchFilters,
+} from '@/lib/localStorage';
+import { syncCategoriesInBackground } from '@/lib/syncCache';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -10,7 +14,7 @@ export default function FilterProductCategoryScreen() {
   const router = useRouter();
   const isDark = useColorScheme() === 'dark';
   const [query, setQuery] = useState('');
-  const [items, setItems] = useState<string[]>(STANDARD_PRODUCT_CATEGORIES);
+  const [items, setItems] = useState<string[]>([]);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
 
   const theme = useMemo(
@@ -25,27 +29,30 @@ export default function FilterProductCategoryScreen() {
   );
 
   useEffect(() => {
+    let active = true;
     const loadState = async () => {
-      const [filters, taxonomyResponse, designResponse] = await Promise.all([
+      const [filters, cached] = await Promise.all([
         getSearchFilters(),
-        ApiService.getDesignTaxonomy().catch(() => null),
-        ApiService.getDesigns({ page: 0, size: 100 }).catch(() => null),
+        getCachedCategories(),
       ]);
-      const designs = normalizeDesignListResponse(designResponse);
-      const taxonomyBody = taxonomyResponse?.responseBody || taxonomyResponse?.data || taxonomyResponse || {};
-      const taxonomyValues = [taxonomyBody.productCategories, taxonomyBody.mockCategories, taxonomyBody.categories, taxonomyBody.products]
-        .flatMap((value: any) => Array.isArray(value) ? value : [])
-        .map((value: any) => typeof value === 'string' ? value : value?.name || value?.category || value?.label)
-        .filter(Boolean);
-      const designValues = designs.flatMap((design) => design.mocks.map((mock) => mock.category)).filter(Boolean);
+      if (!active) return;
       setSelectedItems(filters.productCategories || []);
-      const extraValues = Array.from(new Set([...taxonomyValues, ...designValues]))
-        .filter((val) => !STANDARD_PRODUCT_CATEGORIES.some((std) => std.toLowerCase() === String(val).toLowerCase()))
-        .sort((a, b) => String(a).localeCompare(String(b)));
-      setItems([...STANDARD_PRODUCT_CATEGORIES, ...extraValues]);
+      if (cached.productCategories.length) {
+        setItems(cached.productCategories);
+      }
+      syncCategoriesInBackground()
+        .then((fresh) => {
+          if (active && fresh.productCategories.length) {
+            setItems(fresh.productCategories);
+          }
+        })
+        .catch(() => {});
     };
 
     loadState().catch((error) => console.error('Failed to load product categories', error));
+    return () => {
+      active = false;
+    };
   }, []);
 
   const toggleItem = (item: string) => {
