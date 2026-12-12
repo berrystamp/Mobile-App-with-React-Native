@@ -179,7 +179,7 @@ export default function UploadDesignScreen() {
     if (!allowed) return;
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.9,
       allowsEditing: true,
     });
@@ -194,7 +194,7 @@ export default function UploadDesignScreen() {
     if (!allowed) return;
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.9,
       allowsEditing: false,
       allowsMultipleSelection: true,

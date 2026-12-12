@@ -1,12 +1,11 @@
+import BottomSheetModal from '@/components/common/BottomSheetModal';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -70,6 +69,7 @@ export default function ShopReviewsScreen() {
   const [communication, setCommunication] = useState(5);
   const [recommendation, setRecommendation] = useState(5);
   const [comment, setComment] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const theme = {
     background: isDark ? '#111113' : '#F6F6F8',
@@ -97,14 +97,15 @@ export default function ShopReviewsScreen() {
   const handleSubmitRating = async () => {
     const targetId = Number(profileId);
     if (!targetId || Number.isNaN(targetId)) {
-      showAlert({ type: 'error', title: 'Unable to submit', message: 'Missing provider profile ID.' });
+      setFormError('Missing provider profile ID.');
       return;
     }
     if (!comment.trim()) {
-      showAlert({ type: 'warning', title: 'Review required', message: 'Please write a short comment about your experience.' });
+      setFormError('Please write a short comment about your experience.');
       return;
     }
 
+    setFormError(null);
     setSubmitting(true);
     try {
       await ApiService.rateProfile({
@@ -120,11 +121,9 @@ export default function ShopReviewsScreen() {
       showAlert({ type: 'success', title: 'Review submitted', message: 'Thank you for rating!' });
       await load();
     } catch (error: any) {
-      showAlert({
-        type: 'error',
-        title: 'Rating failed',
-        message: error?.response?.data?.responseMessage || error?.message || 'Could not submit your review. Please try again.',
-      });
+      setFormError(
+        error?.response?.data?.responseMessage || error?.message || 'Could not submit your review. Please try again.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -150,32 +149,14 @@ export default function ShopReviewsScreen() {
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16 }}>
           {reviews.map((item: any, index) => {
-            const reviewer =
-              item?.ratingUser ||
-              item?.reviewer ||
-              item?.customer ||
-              item?.fromProfile ||
-              item?.profile ||
-              item?.user ||
-              item?.author ||
-              {};
-            const author = toDisplayName(reviewer);
+            const author = toDisplayName(item?.ratingUser || item?.profile || item?.user || item?.author || {});
             const reviewText = String(item?.comment || item?.review || item?.message || '');
-            const avgCriteria =
-              item?.service || item?.deliveryTime || item?.communication || item?.recommendation
-                ? [item?.service, item?.deliveryTime, item?.communication, item?.recommendation]
-                    .map((n) => Number(n))
-                    .filter((n) => Number.isFinite(n) && n > 0)
-                : [];
-            const computedAvg =
-              avgCriteria.length > 0
-                ? avgCriteria.reduce((sum, n) => sum + n, 0) / avgCriteria.length
-                : 0;
-            const stars = Number(item?.stars || item?.rating || item?.rate || item?.avgRating || computedAvg || 0);
+            const stars = Number(item?.stars || item?.rating || item?.rate || item?.service || 0);
             const avatar = toAbsoluteImage(
-              reviewer?.profileImage?.url ||
-                reviewer?.profilePic ||
-                reviewer?.profilePicturePath ||
+              item?.ratingUser?.profileImage?.url ||
+                item?.ratingUser?.profilePic ||
+                item?.profile?.profilePicturePath ||
+                item?.user?.profilePicturePath ||
                 item?.avatar,
             );
 
@@ -194,66 +175,66 @@ export default function ShopReviewsScreen() {
         </ScrollView>
       )}
 
-      <Modal visible={rateModalOpen} transparent animationType="slide" onRequestClose={() => setRateModalOpen(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' }}
-        >
-          <View style={{ backgroundColor: theme.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 34, maxHeight: '88%' }}>
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
-                  Rate {providerName || 'Provider'}
-                </Text>
-                <TouchableOpacity onPress={() => setRateModalOpen(false)}>
-                  <Ionicons name="close" size={22} color={theme.muted} />
-                </TouchableOpacity>
-              </View>
-
-              <StarPicker label="Service quality" value={service} onChange={setService} textColor={theme.text} mutedColor={theme.muted} />
-              <StarPicker label="Delivery time" value={deliveryTime} onChange={setDeliveryTime} textColor={theme.text} mutedColor={theme.muted} />
-              <StarPicker label="Communication" value={communication} onChange={setCommunication} textColor={theme.text} mutedColor={theme.muted} />
-              <StarPicker label="Recommendation" value={recommendation} onChange={setRecommendation} textColor={theme.text} mutedColor={theme.muted} />
-
-              <TextInput
-                value={comment}
-                onChangeText={setComment}
-                placeholder="Write your review..."
-                placeholderTextColor={theme.muted}
-                multiline
-                style={{
-                  backgroundColor: theme.input,
-                  color: theme.text,
-                  borderRadius: 12,
-                  padding: 12,
-                  height: 96,
-                  textAlignVertical: 'top',
-                  marginTop: 12,
-                  marginBottom: 16,
-                }}
-              />
-
-              <TouchableOpacity
-                onPress={handleSubmitRating}
-                disabled={submitting}
-                style={{
-                  backgroundColor: theme.primary,
-                  borderRadius: 24,
-                  paddingVertical: 14,
-                  alignItems: 'center',
-                  opacity: submitting ? 0.7 : 1,
-                }}
-              >
-                {submitting ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>Submit Review</Text>
-                )}
-              </TouchableOpacity>
-            </ScrollView>
+      <BottomSheetModal visible={rateModalOpen} onClose={() => setRateModalOpen(false)} maxHeight="92%">
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>
+              Rate {providerName || 'Provider'}
+            </Text>
+            <TouchableOpacity onPress={() => setRateModalOpen(false)}>
+              <Ionicons name="close" size={22} color={theme.muted} />
+            </TouchableOpacity>
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+
+          <StarPicker label="Service quality" value={service} onChange={setService} textColor={theme.text} mutedColor={theme.muted} />
+          <StarPicker label="Delivery time" value={deliveryTime} onChange={setDeliveryTime} textColor={theme.text} mutedColor={theme.muted} />
+          <StarPicker label="Communication" value={communication} onChange={setCommunication} textColor={theme.text} mutedColor={theme.muted} />
+          <StarPicker label="Recommendation" value={recommendation} onChange={setRecommendation} textColor={theme.text} mutedColor={theme.muted} />
+
+          <TextInput
+            value={comment}
+            onChangeText={(value) => {
+              setComment(value);
+              if (formError) setFormError(null);
+            }}
+            placeholder="Write your review..."
+            placeholderTextColor={theme.muted}
+            multiline
+            style={{
+              backgroundColor: theme.input,
+              color: theme.text,
+              borderRadius: 12,
+              padding: 12,
+              height: 96,
+              textAlignVertical: 'top',
+              marginTop: 12,
+              marginBottom: formError ? 8 : 16,
+            }}
+          />
+          {formError ? (
+            <Text style={{ color: '#E5484D', fontSize: 13, marginBottom: 12 }}>{formError}</Text>
+          ) : null}
+
+          <TouchableOpacity
+            onPress={handleSubmitRating}
+            disabled={submitting}
+            style={{
+              backgroundColor: theme.primary,
+              borderRadius: 24,
+              paddingVertical: 14,
+              alignItems: 'center',
+              opacity: submitting ? 0.7 : 1,
+              marginBottom: 8,
+            }}
+          >
+            {submitting ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>Submit Review</Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+      </BottomSheetModal>
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import { AuthProvider } from '@/context/AuthContext';
 import NotificationNavigation from '@/components/NotificationNavigation';
+import NotificationSync from '@/components/NotificationSync';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { getAppTheme } from '@/lib/theme/appTheme';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from 'expo-router';
@@ -41,6 +42,7 @@ export function MainApp() {
       <ThemeProvider value={navigationTheme}>
         <AuthProvider>
           <NotificationNavigation />
+          <NotificationSync />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="(auth)" />

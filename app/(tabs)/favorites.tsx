@@ -15,11 +15,6 @@ import {
 import { useAppAlert } from "@/components/common/AppAlert";
 import { formatNaira } from "@/lib/currency";
 import { isInfluencerDesign, normalizeDesignListResponse } from "@/lib/designs";
-import {
-    getCachedFavoriteDesigns,
-    saveCachedFavoriteDesigns,
-    toggleCachedLikedDesignId,
-} from "@/lib/localStorage";
 import ApiService from "@/services/apiClient";
 import { isCustomerRole, useAuthStore } from "@/store/authStore";
 import type { Design } from "@/types";
@@ -37,11 +32,7 @@ export default function FavoritesScreen() {
 
   const fetchData = useCallback(async (isRefresh = false) => {
     try {
-      const cached = await getCachedFavoriteDesigns();
-      if (cached.length > 0 && !isRefresh) {
-        setDesigns(cached);
-        setLoading(false);
-      } else if (isRefresh) {
+      if (isRefresh) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -52,16 +43,12 @@ export default function FavoritesScreen() {
         (design) => ({ ...design, liked: true }),
       );
       setDesigns(favoriteDesigns);
-      await saveCachedFavoriteDesigns(favoriteDesigns);
     } catch (error: any) {
-      const cached = await getCachedFavoriteDesigns();
-      if (cached.length === 0) {
-        showAlert({
-          type: 'error',
-          title: 'Unable to load favorites',
-          message: error?.message || 'Please try again later.',
-        });
-      }
+      showAlert({
+        type: 'error',
+        title: 'Unable to load favorites',
+        message: error?.message || 'Please try again later.',
+      });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -88,12 +75,10 @@ export default function FavoritesScreen() {
           style: 'destructive',
           onPress: async () => {
             setDesigns((prev) => prev.filter((item) => item.id !== design.id));
-            void toggleCachedLikedDesignId(design.id, false);
             try {
               await ApiService.toggleFavorite(String(design.id));
             } catch {
               setDesigns((prev) => [design, ...prev]);
-              void toggleCachedLikedDesignId(design.id, true, design);
               showAlert({
                 type: 'error',
                 title: 'Action failed',
@@ -121,14 +106,12 @@ export default function FavoritesScreen() {
           onPress: async () => {
             const current = [...designs];
             setDesigns([]);
-            void saveCachedFavoriteDesigns([]);
             try {
               await Promise.all(
                 current.map((item) => ApiService.toggleFavorite(String(item.id))),
               );
             } catch {
               setDesigns(current);
-              void saveCachedFavoriteDesigns(current);
               showAlert({
                 type: 'error',
                 title: 'Action failed',

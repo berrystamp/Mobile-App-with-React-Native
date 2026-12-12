@@ -107,3 +107,62 @@ export const pushNotificationsSupported = !isExpoGo && Platform.OS !== 'web' && 
 
 export const getLastNotificationResponse = () => Notifications?.getLastNotificationResponse() ?? null;
 export const clearLastNotificationResponse = () => Notifications?.clearLastNotificationResponse();
+
+export async function ensureNotificationPermissions(): Promise<boolean> {
+  if (isExpoGo || !Notifications || Platform.OS === 'web') return false;
+  try {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'Orders, deliveries and messages',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#4B3A99',
+      });
+    }
+    const existing = await Notifications.getPermissionsAsync();
+    if (existing.status === 'granted') return true;
+    if (existing.canAskAgain === false) return false;
+    const requested = await Notifications.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
+    return requested.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function setAppBadgeCount(count: number): Promise<void> {
+  if (isExpoGo || !Notifications || Platform.OS === 'web') return;
+  try {
+    await Notifications.setBadgeCountAsync(Math.max(0, Math.floor(count || 0)));
+  } catch {
+  }
+}
+
+export async function presentLocalNotification(input: {
+  title: string;
+  body: string;
+  data?: Record<string, any>;
+}): Promise<void> {
+  if (isExpoGo || !Notifications || Platform.OS === 'web') return;
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: input.title,
+        body: input.body,
+        data: input.data || {},
+        sound: true,
+      },
+      trigger: null,
+    });
+  } catch {
+  }
+}
+
+export async function dismissAllPresentedNotifications(): Promise<void> {
+  if (isExpoGo || !Notifications) return;
+  try {
+    await Notifications.dismissAllNotificationsAsync();
+  } catch {
+  }
+}

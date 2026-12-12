@@ -1,3 +1,4 @@
+import { useNotificationStore } from "@/store/notificationStore";
 import { ArtistCard } from "@/components/ArtistCard";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
@@ -208,6 +209,7 @@ function HomeDesignCard({
 }
 
 export default function HomeScreen() {
+  const unreadNotifications = useNotificationStore((state) => state.unreadCount);
   const router = useRouter();
   const isDark = useColorScheme() === "dark";
   const { width: screenWidth } = useWindowDimensions();
@@ -256,7 +258,7 @@ export default function HomeScreen() {
         await Promise.all([
           ApiService.getMyProfile(),
           ApiService.getWallet().catch(() => null),
-          ApiService.getWalletHistory().catch(() => null),
+          ApiService.getWalletHistory(0, 200).catch(() => null),
         ]);
       if (toProfileType(useAuthStore.getState().role) !== activeRole) return;
       const current = (await ApiService.getCurrentUser()) as User | null;
@@ -380,7 +382,6 @@ export default function HomeScreen() {
 
   // ── Insight values — prefer real API data, fall back to profile nested data ─
   const insight = profileInsight || activeProfile?.insight || {};
-  const walletBalance = Number(wallet?.balance ?? wallet?.amount ?? wallet?.availableBalance ?? 0);
   const insightTotalEarnings = Number(
     insight.totalEarnings ??
       insight.overallEarnings ??
@@ -388,7 +389,14 @@ export default function HomeScreen() {
       activeProfile?.insight?.totalEarnings ??
       0,
   );
-  const totalEarnings = insightTotalEarnings > 0 ? insightTotalEarnings : walletBalance;
+  const walletCreditsTotal = walletHistory.reduce((sum: number, entry: any) => {
+    const kind = String(entry?.transactionType ?? entry?.type ?? "").toUpperCase();
+    const state = String(entry?.status ?? "SUCCESS").toUpperCase();
+    if (kind !== "CREDIT" || state !== "SUCCESS") return sum;
+    const amount = Number(entry?.amount ?? 0);
+    return Number.isFinite(amount) ? sum + amount : sum;
+  }, 0);
+  const totalEarnings = Math.max(insightTotalEarnings, walletCreditsTotal);
   const rating = Number(insight.rating?.avgStars ?? insight.avgRating ?? 0);
   const followers = Number(insight.totalFollowers ?? 0);
   const following = Number(insight.totalFollowing ?? 0);
@@ -691,6 +699,11 @@ export default function HomeScreen() {
         <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 12 }}>
           <TouchableOpacity accessibilityLabel="Notifications" onPress={() => router.push('/notification')} style={{ padding: 10 }}>
             <Ionicons name="notifications-outline" size={24} color={theme.text} />
+            {unreadNotifications > 0 ? (
+              <View style={{ position: 'absolute', top: 4, right: 2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#FF4D4F', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '700' }}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+              </View>
+            ) : null}
           </TouchableOpacity>
         </View>
         {/* Profile Card */}

@@ -24,7 +24,13 @@ import BottomSheetModal from '@/components/common/BottomSheetModal';
 import { formatNaira } from '@/lib/currency';
 import { useFileUpload } from '@/hooks/useFileUpload';
 import { getMemoryMyProfileId, normalizeMessagesResponse } from '@/lib/messages';
-import { buildAutographHtml, buildDeliveryNoteHtml, shareHtmlAsPdf } from '@/lib/orderDocuments';
+import {
+  AUTOGRAPH_PAGE,
+  buildAutographHtml,
+  buildDeliveryNoteHtml,
+  DELIVERY_NOTE_PAGE,
+  shareHtmlAsPdf,
+} from '@/lib/orderDocuments';
 import { resolveOrderAmounts } from '@/lib/orders';
 import ApiService from '@/services/apiClient';
 import { toProfileType, useAuthStore } from '@/store/authStore';
@@ -402,7 +408,7 @@ function OrderDetailScreen() {
         return;
       }
       const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         quality: 0.9,
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
@@ -496,8 +502,8 @@ function OrderDetailScreen() {
       await shareHtmlAsPdf(
         buildAutographHtml(order, message),
         `Digital-Autograph-${String(order.id).padStart(6, '0')}`,
-        592,
-        1000,
+        AUTOGRAPH_PAGE.width,
+        AUTOGRAPH_PAGE.height,
       );
     } catch (e: any) {
       showAlert({
@@ -514,7 +520,12 @@ function OrderDetailScreen() {
     if (busy) return;
     setBusy('note');
     try {
-      await shareHtmlAsPdf(buildDeliveryNoteHtml(order), `delivery-note-${order.id}`);
+      await shareHtmlAsPdf(
+        buildDeliveryNoteHtml(order),
+        `delivery-note-${order.id}`,
+        DELIVERY_NOTE_PAGE.width,
+        DELIVERY_NOTE_PAGE.height,
+      );
     } catch (e: any) {
       showAlert({
         type: 'error',
@@ -684,7 +695,19 @@ function OrderDetailScreen() {
     if (status === 'REJECTED') return <Info text="Designer: Order rejected" />;
     if (status === 'COMPLETED') return <Info text="Designer: Order completed" />;
     if (status === 'AWAITING_CONFIRMATION') return <Info text="Waiting for customer to accept order" />;
-    return <Btn label="Mark as Complete" loading={busy === 'deliver'} onPress={handleProviderDeliver} />;
+    return (
+      <View style={{ gap: 8 }}>
+        <Btn
+          label="Mark as Complete"
+          loading={busy === 'deliver'}
+          disabled={designsLoading || designs.length === 0}
+          onPress={handleProviderDeliver}
+        />
+        {!designsLoading && designs.length === 0 ? (
+          <Info text="Upload your design on the web app first, then mark this order as complete here." />
+        ) : null}
+      </View>
+    );
   };
 
   const renderDesignSection = () => {

@@ -990,30 +990,38 @@ export default function ChatScreen() {
   };
 
   const handlePickAndUploadImage = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.8,
-    });
-    if (!result.canceled) {
-      const uri = result.assets[0].uri;
-      try {
-        const uploaded = await uploadFile(uri);
-        if (uploaded?.path) {
-          const newMessage: ChatMessageDto & { imageUrl?: string } = {
-            id: `img-${Date.now()}`,
-            type: "text",
-            author: "me",
-            text: uploaded.path,
-            imageUrl: resolveImageUri(uploaded.path),
-            createdAtLabel: formatMessageTime(new Date()),
-            status: "sent",
-          };
-          setMessages((c) => [...c, newMessage]);
-          await dispatchMessage(buildPayload(uploaded.path, uploaded.path, true));
-        }
-      } catch (err) {
-        console.error("Image upload failed", err);
+    try {
+      Keyboard.dismiss();
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.8,
+      });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const uploaded = await uploadFile(result.assets[0].uri);
+      if (!uploaded?.path) {
+        throw new Error("The image could not be uploaded. Please try again.");
       }
+      const newMessage: ChatMessageDto & { imageUrl?: string } = {
+        id: `img-${Date.now()}`,
+        type: "text",
+        author: "me",
+        text: uploaded.path,
+        imageUrl: resolveImageUri(uploaded.path),
+        createdAtLabel: formatMessageTime(new Date()),
+        status: "sent",
+      };
+      setMessages((c) => {
+        const next = [...c, newMessage];
+        if (conversationId) setCachedConversationMessages(conversationId, next);
+        return next;
+      });
+      await dispatchMessage(buildPayload(uploaded.path, uploaded.path, true));
+    } catch (err: any) {
+      showAlert({
+        type: "error",
+        title: "Attachment not sent",
+        message: err?.response?.data?.responseMessage || err?.message || "Please try again.",
+      });
     }
   };
 

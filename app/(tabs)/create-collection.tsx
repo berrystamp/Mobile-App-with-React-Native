@@ -26,7 +26,7 @@ export default function CreateCollectionScreen() {
       showAlert({ type: 'warning', title: 'Permission required', message: 'Please allow media permissions to continue.' });
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.9 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.9 });
     if (!result.canceled) setImageUri(result.assets[0].uri);
   };
 

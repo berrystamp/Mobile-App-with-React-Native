@@ -37,7 +37,16 @@ export function ShopHeader({
   readOnly?: boolean;
   followLoading?: boolean;
 }) {
-  console.log(profile)
+  const isPrinterShop = String(profile.profileType || '').toUpperCase() === 'PRINTER';
+  const displayName = String(profile.fullName || profile.username || '').trim();
+  const initials =
+    displayName
+      .replace(/[^A-Za-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join('') || 'B';
   return (
     <>
       <View style={{ height: 200, position: 'relative' }}>
@@ -48,12 +57,14 @@ export function ShopHeader({
             colors={['#2E2178', '#4A34A7', '#7C66E6']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
-            style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' }}
+            style={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
           >
-            <Image
-              source={require('@/assets/logo02.png')}
-              style={{ width: 120, height: 48, opacity: 0.9 }}
-              resizeMode="contain"
+            <View style={{ position: 'absolute', width: 220, height: 220, borderRadius: 110, backgroundColor: 'rgba(255,255,255,0.06)', top: -70, right: -50 }} />
+            <View style={{ position: 'absolute', width: 160, height: 160, borderRadius: 80, backgroundColor: 'rgba(255,255,255,0.05)', bottom: -60, left: -30 }} />
+            <Ionicons
+              name={isPrinterShop ? 'print-outline' : 'color-palette-outline'}
+              size={64}
+              color="rgba(255,255,255,0.35)"
             />
           </LinearGradient>
         )}
@@ -74,8 +85,8 @@ export function ShopHeader({
       {profile.avatar ? (
         <Image source={{ uri: profile.avatar }} style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff' }} />
       ) : (
-        <View style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff', backgroundColor: '#EDE9FE', alignItems: 'center', justifyContent: 'center' }}>
-          <Image source={require('@/assets/logo01.png')} style={{ width: 42, height: 42 }} resizeMode="contain" />
+        <View style={{ width: 72, height: 72, borderRadius: 36, marginTop: -34, borderWidth: 3, borderColor: '#fff', backgroundColor: primaryColor, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 26, fontWeight: '700' }}>{initials}</Text>
         </View>
       )}
 

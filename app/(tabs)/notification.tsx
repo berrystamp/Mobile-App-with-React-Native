@@ -1,4 +1,12 @@
 import { addNotificationReceivedListener } from '@/services/notificationService';
+import { applyUnreadCount } from '@/services/notificationSync';
+import {
+  extractNotificationList,
+  getNotificationTarget,
+  isNotificationRead,
+  notificationCategory,
+  notificationDate,
+} from '@/lib/notifications';
 import ApiService from "@/services/apiClient";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -7,6 +15,7 @@ import {
     ActivityIndicator,
     Image,
     Modal,
+    RefreshControl,
     ScrollView,
     SectionList,
     StyleSheet,
@@ -30,6 +39,7 @@ type NotificationItem = {
   rawDate: Date;
   avatar?: string;
   details?: Record<string, any>;
+  objectId?: string;
 };
 
 type FilterTab = "All" | "Read" | "Unread";
@@ -54,7 +64,7 @@ function normalizeDate(value?: string): { label: string; raw: Date } {
 
 function typeLabel(type: string): string {
   if (type.includes("PROFILE")) return "PROFILE";
-  if (type.includes("MESSAGE") || type.includes("CHAT")) return "MESSAGE";
+  if (type.includes("MESSAGE") || type.includes("CHAT") || type.includes("CONVERSATION") || type.includes("DIRECT")) return "MESSAGE";
   if (type.includes("DELIVER")) return "DELIVERY";
   if (type.includes("ORDER")) return "ORDER";
   return type.split("_")[0] || "NOTICE";
@@ -67,7 +77,7 @@ function iconByType(type: string): {
 } {
   if (type.includes("PROFILE"))
     return { name: "person-circle-outline", bg: "#EDE8FF", color: "#4732A1" };
-  if (type.includes("MESSAGE") || type.includes("CHAT"))
+  if (type.includes("MESSAGE") || type.includes("CHAT") || type.includes("CONVERSATION") || type.includes("DIRECT"))
     return { name: "mail-outline", bg: "#E8F4FF", color: "#2F80ED" };
   if (type.includes("DELIVER"))
     return { name: "bicycle-outline", bg: "#E8FFF3", color: "#27AE60" };
@@ -135,47 +145,43 @@ export default function NotificationScreen() {
   const unreadBg = isDark ? "#1C1830" : "#F7F5FF";
   const unreadBorder = isDark ? "#352D6A" : "#E5E0FF";
 
-  const loadNotifications = useCallback(async () => {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadNotifications = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      const response = await ApiService.getNotifications();
-      const content =
-        response?.responseBody?.content ||
-        response?.responseBody ||
-        response?.content ||
-        response?.data ||
-        [];
-      const normalized = (Array.isArray(content) ? content : [])
-        .map((item: any, index: number) => {
-          const { label, raw } = normalizeDate(
-            item.createdAt || item.createdDate || item.updatedAt,
-          );
+      if (!silent) setLoading(true);
+      const response = await ApiService.getNotifications(0, 50);
+      const content = extractNotificationList(response);
+      const normalized = content
+        .map((item: any, index: number): NotificationItem => {
+          const { label, raw } = normalizeDate(notificationDate(item));
           return {
             id: Number(item.id ?? index + 1),
             title: String(item.title || item.subject || "Notification"),
-            message: String(
-              item.message || item.body || item.description || item.title || "",
-            ),
-            read: Boolean(item.read || item.isRead),
-            type: String(item.type || item.category || "GENERAL").toUpperCase(),
+            message: String(item.message || item.body || item.description || item.title || ""),
+            read: isNotificationRead(item),
+            type: notificationCategory(item),
             createdAt: label,
             rawDate: raw,
             avatar: item.avatar || item.senderAvatar || undefined,
             details: item.data || item.metadata || item.details || {},
+            objectId: item.objectId !== undefined && item.objectId !== null ? String(item.objectId) : undefined,
           };
         })
-        .sort((a, b) => b.rawDate.getTime() - a.rawDate.getTime());
+        .sort((a: NotificationItem, b: NotificationItem) => b.rawDate.getTime() - a.rawDate.getTime());
       setItems(normalized);
+      applyUnreadCount(normalized.filter((i: NotificationItem) => !i.read).length);
     } catch (error) {
       console.warn("Unable to load notifications", error);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useFocusEffect(useCallback(() => {
     void loadNotifications();
-    const listener = addNotificationReceivedListener(() => { void loadNotifications(); });
+    const listener = addNotificationReceivedListener(() => { void loadNotifications(true); });
     return () => listener.remove();
   }, [loadNotifications]));
 
@@ -185,11 +191,13 @@ export default function NotificationScreen() {
   );
 
   const markAsRead = useCallback(async (item: NotificationItem) => {
-    setItems((prev) =>
-      prev.map((e) => (e.id === item.id ? { ...e, read: true } : e)),
-    );
+    setItems((prev) => {
+      const next = prev.map((e) => (e.id === item.id ? { ...e, read: true } : e));
+      applyUnreadCount(next.filter((i) => !i.read).length);
+      return next;
+    });
     try {
-      if (!item.read) await ApiService.markNotificationAsRead(item.id);
+      if (!item.read && item.id > 0) await ApiService.markNotificationAsRead(item.id);
     } catch {
       setItems((prev) =>
         prev.map((e) => (e.id === item.id ? { ...e, read: false } : e)),
@@ -216,6 +224,7 @@ export default function NotificationScreen() {
     if (markingAll || unreadCount === 0) return;
     setMarkingAll(true);
     setItems((prev) => prev.map((e) => ({ ...e, read: true })));
+    applyUnreadCount(0);
     try {
       await ApiService.markAllNotificationsAsRead();
     } catch {
@@ -386,6 +395,16 @@ export default function NotificationScreen() {
             contentContainerStyle={{ paddingBottom: 80 + insets.bottom }}
             showsVerticalScrollIndicator={false}
             stickySectionHeadersEnabled={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void loadNotifications(true);
+                }}
+                tintColor={primary}
+              />
+            }
             renderSectionHeader={({ section }) => (
               <View
                 style={[
@@ -618,6 +637,22 @@ export default function NotificationScreen() {
                             ))}
                         </View>
                       ) : null}
+
+                      {(() => {
+                        const target = getNotificationTarget(selectedNotif.type, selectedNotif.objectId);
+                        if (!target) return null;
+                        return (
+                          <TouchableOpacity
+                            onPress={() => {
+                              setSelectedNotif(null);
+                              router.push(target as any);
+                            }}
+                            style={{ marginTop: 20, backgroundColor: primary, borderRadius: 24, paddingVertical: 13, alignItems: "center" }}
+                          >
+                            <Text style={{ color: "#FFFFFF", fontWeight: "700", fontSize: 14 }}>View</Text>
+                          </TouchableOpacity>
+                        );
+                      })()}
                     </ScrollView>
                   </>
                 );

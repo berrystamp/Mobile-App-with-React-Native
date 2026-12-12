@@ -1,3 +1,4 @@
+import { useNotificationStore } from "@/store/notificationStore";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -112,7 +113,8 @@ export default function ProfileScreen() {
   const [user, setUser] = useState<User | null>(null);
   const [profilePayload, setProfilePayload] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [notificationCount, setNotificationCount] = useState(0);
+  const notificationCount = useNotificationStore((state) => state.unreadCount);
+  const setNotificationCount = useNotificationStore((state) => state.setUnreadCount);
 
   // In-app browser state
   const [browserVisible, setBrowserVisible] = useState(false);
@@ -199,6 +201,11 @@ export default function ProfileScreen() {
         { icon: "storefront-outline" as const, label: "My Shop", onPress: () => router.push("/my-shop") },
         { icon: "document-text-outline" as const, label: "Orders", onPress: () => router.push("/manage-order") },
         { icon: "wallet-outline" as const, label: "Wallet", onPress: () => router.push("/payments") },
+        {
+          icon: "location-outline" as const,
+          label: "Update Shop Location",
+          onPress: () => router.push({ pathname: "/edit-profile", params: { section: "location" } } as any),
+        },
       ];
     }
     if (activeRole === "PRINTER") {

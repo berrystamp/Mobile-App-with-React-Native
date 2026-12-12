@@ -265,7 +265,7 @@ export default function EditProfileScreen() {
   const [storedCoverPath, setStoredCoverPath] = useState("");
 
   // ─── Shop location state ────────────────────────────────────────────────
-  const [showLocationModal, setShowLocationModal] = useState(section === "location" && role === "PRINTER");
+  const [showLocationModal, setShowLocationModal] = useState(section === "location");
   const [fetchingCurrentLocation, setFetchingCurrentLocation] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [selectedLocation, setSelectedLocation] = useState<
@@ -360,7 +360,7 @@ export default function EditProfileScreen() {
         return; 
     }
     const result = await ImagePicker.launchImageLibraryAsync({ 
-        mediaTypes: ImagePicker.MediaTypeOptions.Images, 
+        mediaTypes: ['images'], 
         allowsEditing: true, 
         aspect, 
         quality: 0.85 
@@ -495,13 +495,13 @@ export default function EditProfileScreen() {
   }, [showCurrentLocation, detectDeviceLocation]);
 
   useEffect(() => {
-    if (section === "location" && role === "PRINTER") {
+    if (section === "location") {
       setShowLocationModal(true);
     }
-  }, [section, role]);
+  }, [section]);
 
   useEffect(() => {
-    if (showLocationModal && role === "PRINTER") {
+    if (showLocationModal && (role === "DESIGNER" || role === "PRINTER")) {
       fetchCurrentLocation();
     }
   }, [showLocationModal, role, fetchCurrentLocation]);
@@ -631,7 +631,7 @@ export default function EditProfileScreen() {
           )}
 
           {/* Update Shop Location */}
-          {role === "PRINTER" && (
+          {(role === "DESIGNER" || role === "PRINTER") && (
             <TouchableOpacity
               onPress={() => { setSelectedLocation(null); setLocationError(null); setShowLocationModal(true); }}
               style={[styles.specRow, { borderColor: inputBorder }]}
@@ -651,7 +651,7 @@ export default function EditProfileScreen() {
           )}
 
           {/* Current Location */}
-          {role === "PRINTER" && (
+          {(role === "DESIGNER" || role === "PRINTER") && (
             <TouchableOpacity
               onPress={() => { setDeviceLocation(null); setDeviceLocationError(null); setShowCurrentLocation(true); }}
               style={[styles.specRow, { borderColor: inputBorder }]}
@@ -777,7 +777,7 @@ export default function EditProfileScreen() {
         />
       </Modal>
 
-      {role === "PRINTER" && (
+      {(role === "DESIGNER" || role === "PRINTER") && (
         <Modal transparent={false} visible={showCurrentLocation} animationType="slide" onRequestClose={() => setShowCurrentLocation(false)}>
           <View style={{ flex: 1, backgroundColor: bg }}>
             <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 16, flexDirection: "row", alignItems: "center", backgroundColor: surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: border }}>
@@ -851,7 +851,7 @@ export default function EditProfileScreen() {
       )}
 
       {/* ── Update Shop Location Modal ───────────────────────────────────── */}
-      {role === "PRINTER" && (
+      {(role === "DESIGNER" || role === "PRINTER") && (
         <Modal transparent={false} visible={showLocationModal} animationType="slide" onRequestClose={() => setShowLocationModal(false)}>
           <KeyboardAvoidingView style={{ flex: 1, backgroundColor: bg }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <View style={[{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 16, flexDirection: "row", alignItems: "center", backgroundColor: surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: border }]}>

@@ -22,17 +22,9 @@ export const unwrapList = (response: any): any[] => {
   const body = response?.responseBody || response?.data || response || {};
   if (Array.isArray(body)) return body;
   if (Array.isArray(body?.content)) return body.content;
-  if (Array.isArray(body?.ratings)) return body.ratings;
-  if (Array.isArray(body?.reviews)) return body.reviews;
-  if (Array.isArray(body?.ratingList)) return body.ratingList;
   if (Array.isArray(body?.items)) return body.items;
   if (Array.isArray(body?.data)) return body.data;
   if (Array.isArray(body?.results)) return body.results;
-  if (Array.isArray(body?.list)) return body.list;
-  if (body && typeof body === "object") {
-    const firstArray = Object.values(body).find((val) => Array.isArray(val));
-    if (Array.isArray(firstArray)) return firstArray;
-  }
   return [];
 };
 

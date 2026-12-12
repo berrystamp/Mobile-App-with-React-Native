@@ -513,7 +513,7 @@ function EditProfileSheet({ visible, theme, profile, onClose, onSaved }: { visib
   }
 
   const pickImage = async (type: 'cover' | 'avatar') => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (!result.canceled && result.assets[0]) {
       if (type === 'cover') setCoverUri(result.assets[0].uri);
       else setAvatarUri(result.assets[0].uri);
@@ -651,7 +651,7 @@ function NewCollectionSheet({ visible, theme, onClose, onCreated }: { visible: b
   }
 
   const pickCover = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (!result.canceled && result.assets[0]) setCoverUri(result.assets[0].uri);
   };
 
@@ -719,7 +719,7 @@ function UpdateCollectionSheet({ visible, theme, collection, onClose, onUpdated 
   const [saving, setSaving] = useState(false);
 
   const pickCover = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (!result.canceled && result.assets[0]) setCoverUri(result.assets[0].uri);
   };
 
