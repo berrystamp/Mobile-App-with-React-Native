@@ -12,7 +12,11 @@ const storage = new Map();
 const requests = [];
 const mocks = {
   'react-native': { Platform: { OS: 'ios' } },
-  '@/store/authStore': { useAuthStore: { getState: () => state }, toAccountType: (role) => role.toLowerCase() },
+  '@/store/authStore': {
+    useAuthStore: { getState: () => state },
+    toAccountType: (role) => role.toLowerCase(),
+    toProfileType: (role) => String(role || 'customer').toUpperCase(),
+  },
   '@react-native-async-storage/async-storage': {
     getItem: async (key) => storage.get(key) ?? null,
     setItem: async (key, value) => storage.set(key, value),

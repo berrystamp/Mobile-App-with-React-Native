@@ -201,11 +201,6 @@ export default function ProfileScreen() {
         { icon: "storefront-outline" as const, label: "My Shop", onPress: () => router.push("/my-shop") },
         { icon: "document-text-outline" as const, label: "Orders", onPress: () => router.push("/manage-order") },
         { icon: "wallet-outline" as const, label: "Wallet", onPress: () => router.push("/payments") },
-        {
-          icon: "location-outline" as const,
-          label: "Update Shop Location",
-          onPress: () => router.push({ pathname: "/edit-profile", params: { section: "location" } } as any),
-        },
       ];
     }
     if (activeRole === "PRINTER") {
