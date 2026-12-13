@@ -213,9 +213,6 @@ function PrinterCardItem({
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
-const { Modal: DistanceModal } = require("react-native") as typeof import("react-native");
-const DISTANCE_PRESETS = [10, 25, 50, 75, 100];
-
 export default function SelectPrinterScreen() {
   const router = useRouter();
   const { show: showAlert, element: alertElement } = useAppAlert();
@@ -279,15 +276,6 @@ export default function SelectPrinterScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<number | null>(null);
-  const [maxDistanceKm, setMaxDistanceKm] = useState<number>(50);
-  const [draftDistanceKm, setDraftDistanceKm] = useState<number>(50);
-  const [showDistanceModal, setShowDistanceModal] = useState(false);
-
-  const visiblePrinters = useMemo(() => {
-    return printers.filter(
-      (p) => p.distanceInKm <= 0 || p.distanceInKm <= maxDistanceKm,
-    );
-  }, [printers, maxDistanceKm]);
 
   const loadPrinters = useCallback(async () => {
     if (!deliveryAddress) {
@@ -486,46 +474,22 @@ export default function SelectPrinterScreen() {
             </Text>
           ) : null}
         </View>
-        <TouchableOpacity
-          onPress={() => {
-            setDraftDistanceKm(maxDistanceKm);
-            setShowDistanceModal(true);
-          }}
-          className="mr-2 flex-row items-center rounded-full border border-[#3E2F8A]/30 bg-[#F4F1FC] px-3 py-1.5 dark:border-[#5E4CBA] dark:bg-[#262040]"
-        >
-          <Ionicons name="options-outline" size={14} color="#3E2F8A" />
-          <Text className="ml-1 text-[12px] font-bold text-[#3E2F8A] dark:text-[#C5B8FF]">
-            {maxDistanceKm}Km
-          </Text>
-        </TouchableOpacity>
         <TouchableOpacity onPress={loadPrinters}>
           <Ionicons name="refresh-outline" size={22} color="#3E2F8A" />
         </TouchableOpacity>
       </View>
 
       <Text className="px-5 py-2 text-[13px] text-[#736E80]">
-        Choose a verified print partner within {maxDistanceKm}Km for production and fulfilment.
+        Choose a verified print partner for production and fulfilment.
       </Text>
 
-      {visiblePrinters.length === 0 ? (
+      {printers.length === 0 ? (
         <View className="flex-1 items-center justify-center px-8">
           <Ionicons name="print-outline" size={64} color="#D1D1D6" />
           <Text className="mt-4 text-center text-[16px] text-[#8E8E93]">
-            {printers.length > 0
-              ? `No print partners found within ${maxDistanceKm}Km.`
-              : "No print partners available in this region."}
+            No print partners available in this region.
           </Text>
           <View className="mt-5 flex-row gap-3">
-            {printers.length > 0 && maxDistanceKm < 100 && (
-              <TouchableOpacity
-                onPress={() => setMaxDistanceKm(100)}
-                className="rounded-xl border border-[#3E2F8A] px-5 py-3"
-              >
-                <Text className="text-[14px] font-semibold text-[#3E2F8A]">
-                  Expand to 100Km
-                </Text>
-              </TouchableOpacity>
-            )}
             <TouchableOpacity
               onPress={loadPrinters}
               className="rounded-xl bg-[#3E2F8A] px-8 py-3.5"
@@ -536,7 +500,7 @@ export default function SelectPrinterScreen() {
         </View>
       ) : (
         <FlatList
-          data={visiblePrinters}
+          data={printers}
           keyExtractor={(item) => String(item.id)}
           numColumns={2}
           contentContainerStyle={{ padding: 16, paddingBottom: 96 }}
@@ -552,96 +516,6 @@ export default function SelectPrinterScreen() {
           )}
         />
       )}
-
-      <DistanceModal
-        visible={showDistanceModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDistanceModal(false)}
-      >
-        <View className="flex-1 items-center justify-center bg-black/50 px-6">
-          <View className="w-full rounded-3xl bg-white p-6 dark:bg-[#1C1C1E]">
-            <View className="mb-4 flex-row items-center justify-between">
-              <Text className="text-lg font-extrabold text-[#1C1C1E] dark:text-white">
-                Printers Distance
-              </Text>
-              <TouchableOpacity onPress={() => setShowDistanceModal(false)}>
-                <Ionicons name="close" size={22} color="#6B7280" />
-              </TouchableOpacity>
-            </View>
-            <Text className="mb-4 text-xs text-[#6B7280] dark:text-gray-400">
-              Filter nearby printers within 0Km – 100Km of your delivery address.
-            </Text>
-
-            <View className="mb-4 flex-row items-center justify-between rounded-2xl bg-[#F4F1FC] px-4 py-3 dark:bg-[#262040]">
-              <TouchableOpacity
-                onPress={() => setDraftDistanceKm((d) => Math.max(0, d - 5))}
-                className="h-9 w-9 items-center justify-center rounded-full bg-white dark:bg-[#1C1C1E]"
-              >
-                <Ionicons name="remove" size={18} color="#3E2F8A" />
-              </TouchableOpacity>
-              <Text className="text-xl font-extrabold text-[#3E2F8A] dark:text-[#C5B8FF]">
-                {draftDistanceKm} Km
-              </Text>
-              <TouchableOpacity
-                onPress={() => setDraftDistanceKm((d) => Math.min(100, d + 5))}
-                className="h-9 w-9 items-center justify-center rounded-full bg-white dark:bg-[#1C1C1E]"
-              >
-                <Ionicons name="add" size={18} color="#3E2F8A" />
-              </TouchableOpacity>
-            </View>
-
-            <View className="mb-5 flex-row flex-wrap gap-2">
-              {DISTANCE_PRESETS.map((km) => {
-                const active = draftDistanceKm === km;
-                return (
-                  <TouchableOpacity
-                    key={km}
-                    onPress={() => setDraftDistanceKm(km)}
-                    className={`rounded-full px-3.5 py-2 ${
-                      active
-                        ? "bg-[#3E2F8A]"
-                        : "bg-[#F3F4F6] dark:bg-[#2C2C2E]"
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-bold ${
-                        active ? "text-white" : "text-[#374151] dark:text-gray-200"
-                      }`}
-                    >
-                      {km}Km
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            <View className="flex-row gap-3">
-              <TouchableOpacity
-                onPress={() => {
-                  setDraftDistanceKm(50);
-                  setMaxDistanceKm(50);
-                  setShowDistanceModal(false);
-                }}
-                className="flex-1 items-center justify-center rounded-full border border-[#D1D5DB] py-3.5 dark:border-[#3A3A3C]"
-              >
-                <Text className="text-sm font-bold text-[#374151] dark:text-gray-200">
-                  Reset (50Km)
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => {
-                  setMaxDistanceKm(draftDistanceKm);
-                  setShowDistanceModal(false);
-                }}
-                className="flex-1 items-center justify-center rounded-full bg-[#3E2F8A] py-3.5"
-              >
-                <Text className="text-sm font-bold text-white">Apply</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </DistanceModal>
 
       {alertElement}
     </SafeAreaView>

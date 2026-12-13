@@ -1,5 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { nextShopLocationUpdate } from '@/lib/shopLocation';
 import { useAppAlert } from "@/components/common/AppAlert";
 import { useAuth } from "@/context/AuthContext";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -278,8 +276,6 @@ export default function EditProfileScreen() {
   const [deviceLocation, setDeviceLocation] = useState<{ name: string; latitude: number; longitude: number } | null>(null);
   const [detectingDevice, setDetectingDevice] = useState(false);
   const [deviceLocationError, setDeviceLocationError] = useState<string | null>(null);
-  const [nextLocationUpdate, setNextLocationUpdate] = useState<Date | null>(null);
-  const locationStorageKey = 'shop-location-updated:' + user?.id + ':' + role;
 
   const isCustomer = role === "CUSTOMER";
 
@@ -307,11 +303,6 @@ export default function EditProfileScreen() {
         role === "DESIGNER" ? merged.designerProfile
           : role === "PRINTER" ? merged.printerProfile
             : merged.customerProfile;
-
-      const savedUpdate = await AsyncStorage.getItem(locationStorageKey);
-      const lastUpdate = currentProfile?.shopLocationUpdatedAt || currentProfile?.locationUpdatedAt || savedUpdate;
-      const nextUpdate = nextShopLocationUpdate(lastUpdate);
-      setNextLocationUpdate(nextUpdate && nextUpdate.getTime() > Date.now() ? nextUpdate : null);
 
       const profilePic = currentProfile?.profileImage?.url || currentProfile?.profilePic || normalized.profilePicturePath || "";
       const coverPic = currentProfile?.coverPic || currentProfile?.coverPhotoPath || currentProfile?.coverImage?.url || normalized.coverPic || "";
@@ -510,10 +501,6 @@ export default function EditProfileScreen() {
     address: GeocodedAddress & { city?: string; state?: string; country?: string; postalCode?: string }
   ) => {
     if (savingLocation) return;
-    if (nextLocationUpdate && nextLocationUpdate.getTime() > Date.now()) {
-      showAlert({ type: 'warning', title: 'Location update unavailable', message: 'You can update your shop location again on ' + nextLocationUpdate.toLocaleDateString() + '.' });
-      return;
-    }
     setSelectedLocation(address);
     setSavingLocation(true);
     try {
@@ -526,9 +513,6 @@ export default function EditProfileScreen() {
         country: address.country,
         postalCode: address.postalCode,
       });
-      const updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(locationStorageKey, updatedAt);
-      setNextLocationUpdate(nextShopLocationUpdate(updatedAt));
       showAlert({ type: 'success', title: 'Location updated', message: 'Your shop location has been updated successfully.' });
       setShowLocationModal(false);
     } catch (err: any) {
@@ -536,7 +520,7 @@ export default function EditProfileScreen() {
     } finally {
       setSavingLocation(false);
     }
-  }, [savingLocation, nextLocationUpdate, locationStorageKey, showAlert]);
+  }, [savingLocation, showAlert]);
 
   if (loading) {
     return <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: bg }}><ActivityIndicator size="large" color={primary} /></View>;
@@ -864,9 +848,6 @@ export default function EditProfileScreen() {
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
               <Text style={{ fontSize: 14, color: textMuted, marginBottom: 14, lineHeight: 20 }}>
                 Your shop location is automatically detected from your current device location. Manual address entry is disabled.
-                {'\n'}Shop location can be updated once every two months.
-                {nextLocationUpdate
-                  ? '\nNext update: ' + nextLocationUpdate.toLocaleDateString() : ''}
               </Text>
 
               <TouchableOpacity
