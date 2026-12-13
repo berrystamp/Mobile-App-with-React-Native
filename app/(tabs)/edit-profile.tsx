@@ -340,7 +340,7 @@ export default function EditProfileScreen() {
     } finally {
       setLoading(false);
     }
-  }, [role, user, locationStorageKey]);
+  }, [role, user]);
 
   useFocusEffect(useCallback(() => { loadProfile(); }, [loadProfile]));
 
